@@ -5,77 +5,174 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>场内 ETF 实时流向看板</title>
     <style>
-        body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: #f5f7fa; color: #222; margin: 0; padding: 16px; }
-        .container { max-width: 800px; margin: 0 auto; background: #fff; border-radius: 12px; padding: 16px; box-shadow: 0 2px 10px rgba(0,0,0,0.05); }
+        body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: #f5f7fa; color: #222; margin: 0; padding: 14px; line-height: 1.5; }
+        .container { max-width: 860px; margin: 0 auto; background: #fff; border-radius: 12px; padding: 16px; box-shadow: 0 2px 10px rgba(0,0,0,0.05); }
         h2 { margin: 0 0 6px 0; font-size: 20px; }
-        .meta { color: #666; font-size: 13px; margin-bottom: 16px; }
-        table { width: 100%; border-collapse: collapse; font-size: 14px; }
-        th, td { padding: 10px 6px; text-align: left; border-bottom: 1px solid #eee; }
-        th { color: #666; font-weight: 600; font-size: 12px; }
+        .meta { color: #666; font-size: 13px; margin-bottom: 12px; }
+        .summary { background: #f0f6ff; border-left: 4px solid #2563eb; border-radius: 8px; padding: 10px 12px; margin-bottom: 14px; font-size: 13.5px; color: #1e293b; }
+        .summary p { margin: 4px 0; }
+        .table-wrap { overflow-x: auto; }
+        table { width: 100%; border-collapse: collapse; font-size: 14px; min-width: 460px; }
+        th, td { padding: 10px 6px; text-align: left; border-bottom: 1px solid #eee; vertical-align: top; }
+        th { color: #666; font-weight: 600; font-size: 12px; white-space: nowrap; }
         .code { color: #888; font-size: 12px; }
-        .tag { display: inline-block; padding: 1px 5px; border-radius: 4px; font-size: 11px; color: #fff; margin-left: 4px; }
+        .hint { color: #64748b; font-size: 11.5px; margin-top: 3px; line-height: 1.35; }
+        .tag { display: inline-block; padding: 1px 5px; border-radius: 4px; font-size: 11px; color: #fff; margin-left: 4px; vertical-align: middle; }
         .hot { background: #d93025; }
         .cold { background: #188038; }
+        .guide { margin-top: 16px; background: #fafafa; border: 1px solid #ececec; border-radius: 8px; padding: 10px 14px; font-size: 13px; color: #444; }
+        .guide summary { cursor: pointer; font-weight: 600; color: #222; outline: none; }
+        .guide ul { margin: 8px 0 4px 0; padding-left: 18px; }
+        .guide li { margin: 6px 0; }
+        .note { margin-top: 8px; padding-top: 8px; border-top: 1px dashed #e2e8f0; color: #666; font-size: 12px; }
     </style>
 </head>
 <body>
     <div class="container">
         <h2>📊 场内 ETF 实时流向看板</h2>
-        <div class="meta">最后更新：2026-12-21 15:46 | 数据源：新浪财经（备用源）</div>
-        <table>
-            <thead>
+        <div class="meta">最后更新：2026-12-21 16:18 | 数据源：新浪财经 + 腾讯IOPV</div>
+        <div class="summary">
+            <p>关注池共 <strong>16</strong> 只：红盘 <strong>9</strong> 只、绿盘 <strong>7</strong> 只（平盘 0 只），涨跌分化。</p><p>领涨 <strong>纳指ETF国泰</strong>（+3.31%）；领跌 <strong>银行ETF华宝</strong>（-0.90%）；最活跃 <strong>创业板ETF易方达</strong>（67.44亿）。</p><p>⚠️ <strong>当前异动</strong>：纳指ETF国泰（溢价 +19.26%）、中概互联网ETF易方达（溢价 +2.54%）（共 2 只）。</p>
+        </div>
+        <div class="table-wrap">
+            <table>
+                <thead>
                 <tr>
-                    <th>ETF 名称</th>
+                    <th>ETF 名称 & 解读</th>
                     <th>实时溢价率</th>
                     <th>现价 / 涨跌</th>
                     <th>IOPV</th>
                     <th>成交额</th>
-                </tr>
-            </thead>
-            <tbody>
-                
-        <tr>
-            <td><strong>中概互联网ETF易方达</strong><br><span class="code">513050</span> <span class="tag hot">放量拉升</span></td>
-            <td style="color:#999;font-weight:bold;">--</td>
-            <td style="color:#d93025;">0.881<br><small>+3.16%</small></td>
-            <td>--</td>
-            <td>21.98亿</td>
-        </tr>
-        
-        <tr>
-            <td><strong>中证500ETF南方</strong><br><span class="code">510500</span> </td>
-            <td style="color:#999;font-weight:bold;">--</td>
-            <td style="color:#d93025;">6.608<br><small>+1.40%</small></td>
-            <td>--</td>
-            <td>46.66亿</td>
-        </tr>
-        
-        <tr>
-            <td><strong>半导体ETF国联安</strong><br><span class="code">512480</span> </td>
-            <td style="color:#999;font-weight:bold;">--</td>
-            <td style="color:#188038;">0.802<br><small>-0.25%</small></td>
-            <td>--</td>
-            <td>7.65亿</td>
-        </tr>
-        
-        <tr>
-            <td><strong>沪深300ETF华泰柏瑞</strong><br><span class="code">510300</span> </td>
-            <td style="color:#999;font-weight:bold;">--</td>
-            <td style="color:#188038;">4.065<br><small>-0.32%</small></td>
-            <td>--</td>
-            <td>46.21亿</td>
-        </tr>
-        
-        <tr>
-            <td><strong>科创50ETF华夏</strong><br><span class="code">588000</span> </td>
-            <td style="color:#999;font-weight:bold;">--</td>
-            <td style="color:#188038;">1.408<br><small>-0.56%</small></td>
-            <td>--</td>
-            <td>66.78亿</td>
-        </tr>
-        
-            </tbody>
-        </table>
+                </tr></thead>
+                <tbody>
+            <tr>
+                <td><strong>纳指ETF国泰</strong><br><span class="code">513100</span> <span class="tag hot">高溢价</span><div class="hint">跨境类常见溢价偏高，买价明显贵于估值，小心溢价回落</div></td>
+                <td style="color:#d93025;font-weight:bold;">+19.26%</td>
+                <td style="color:#d93025;">2.216<br><small>+3.31%</small></td>
+                <td>1.858</td>
+                <td>5.06亿</td>
+            </tr>
+            <tr>
+                <td><strong>中概互联网ETF易方达</strong><br><span class="code">513050</span> <span class="tag hot">高溢价</span><div class="hint">跨境类常见溢价偏高，买价明显贵于估值，小心溢价回落</div></td>
+                <td style="color:#d93025;font-weight:bold;">+2.54%</td>
+                <td style="color:#d93025;">0.881<br><small>+3.16%</small></td>
+                <td>0.859</td>
+                <td>21.98亿</td>
+            </tr>
+            <tr>
+                <td><strong>医药ETF易方达</strong><br><span class="code">512010</span> <div class="hint">略贵于估值，情绪偏暖</div></td>
+                <td style="color:#333;font-weight:bold;">+0.21%</td>
+                <td style="color:#d93025;">0.387<br><small>+1.04%</small></td>
+                <td>0.386</td>
+                <td>2.28亿</td>
+            </tr>
+            <tr>
+                <td><strong>科创50ETF华夏</strong><br><span class="code">588000</span> <div class="hint">价格贴近估值，运行平稳</div></td>
+                <td style="color:#333;font-weight:bold;">+0.19%</td>
+                <td style="color:#188038;">1.408<br><small>-0.56%</small></td>
+                <td>1.405</td>
+                <td>66.78亿</td>
+            </tr>
+            <tr>
+                <td><strong>半导体ETF国联安</strong><br><span class="code">512480</span> <div class="hint">价格贴近估值，运行平稳</div></td>
+                <td style="color:#333;font-weight:bold;">+0.11%</td>
+                <td style="color:#188038;">0.802<br><small>-0.25%</small></td>
+                <td>0.801</td>
+                <td>7.65亿</td>
+            </tr>
+            <tr>
+                <td><strong>红利ETF华泰柏瑞</strong><br><span class="code">510880</span> <div class="hint">价格贴近估值，运行平稳</div></td>
+                <td style="color:#333;font-weight:bold;">+0.06%</td>
+                <td style="color:#188038;">3.424<br><small>-0.75%</small></td>
+                <td>3.422</td>
+                <td>3.52亿</td>
+            </tr>
+            <tr>
+                <td><strong>A500ETF华泰柏瑞</strong><br><span class="code">563360</span> <div class="hint">价格贴近估值，运行平稳</div></td>
+                <td style="color:#333;font-weight:bold;">+0.04%</td>
+                <td style="color:#d93025;">1.092<br><small>+0.18%</small></td>
+                <td>1.092</td>
+                <td>58.84亿</td>
+            </tr>
+            <tr>
+                <td><strong>沪深300ETF华泰柏瑞</strong><br><span class="code">510300</span> <div class="hint">价格贴近估值，运行平稳</div></td>
+                <td style="color:#333;font-weight:bold;">+0.02%</td>
+                <td style="color:#188038;">4.065<br><small>-0.32%</small></td>
+                <td>4.064</td>
+                <td>46.21亿</td>
+            </tr>
+            <tr>
+                <td><strong>红利低波ETF华泰柏瑞</strong><br><span class="code">512890</span> <div class="hint">价格贴近估值，运行平稳</div></td>
+                <td style="color:#333;font-weight:bold;">+0.00%</td>
+                <td style="color:#188038;">1.226<br><small>-0.89%</small></td>
+                <td>1.226</td>
+                <td>6.11亿</td>
+            </tr>
+            <tr>
+                <td><strong>银行ETF华宝</strong><br><span class="code">512800</span> <div class="hint">价格贴近估值，运行平稳</div></td>
+                <td style="color:#333;font-weight:bold;">-0.01%</td>
+                <td style="color:#188038;">0.886<br><small>-0.90%</small></td>
+                <td>0.886</td>
+                <td>6.98亿</td>
+            </tr>
+            <tr>
+                <td><strong>创业板ETF易方达</strong><br><span class="code">159915</span> <div class="hint">价格贴近估值，运行平稳</div></td>
+                <td style="color:#333;font-weight:bold;">-0.03%</td>
+                <td style="color:#d93025;">2.381<br><small>+1.23%</small></td>
+                <td>2.382</td>
+                <td>67.44亿</td>
+            </tr>
+            <tr>
+                <td><strong>黄金ETF华安</strong><br><span class="code">518880</span> <div class="hint">价格贴近估值，运行平稳</div></td>
+                <td style="color:#333;font-weight:bold;">-0.04%</td>
+                <td style="color:#188038;">7.493<br><small>-0.40%</small></td>
+                <td>7.496</td>
+                <td>24.68亿</td>
+            </tr>
+            <tr>
+                <td><strong>证券ETF国泰</strong><br><span class="code">512880</span> <div class="hint">价格贴近估值，运行平稳</div></td>
+                <td style="color:#333;font-weight:bold;">-0.08%</td>
+                <td style="color:#d93025;">0.963<br><small>+0.73%</small></td>
+                <td>0.964</td>
+                <td>8.07亿</td>
+            </tr>
+            <tr>
+                <td><strong>中证1000ETF南方</strong><br><span class="code">512100</span> <div class="hint">价格贴近估值，运行平稳</div></td>
+                <td style="color:#333;font-weight:bold;">-0.10%</td>
+                <td style="color:#d93025;">2.551<br><small>+2.04%</small></td>
+                <td>2.554</td>
+                <td>39.78亿</td>
+            </tr>
+            <tr>
+                <td><strong>中证500ETF南方</strong><br><span class="code">510500</span> <div class="hint">价格贴近估值，运行平稳</div></td>
+                <td style="color:#333;font-weight:bold;">-0.11%</td>
+                <td style="color:#d93025;">6.608<br><small>+1.40%</small></td>
+                <td>6.615</td>
+                <td>46.66亿</td>
+            </tr>
+            <tr>
+                <td><strong>恒生科技ETF华夏</strong><br><span class="code">513180</span> <div class="hint">价格贴近估值，运行平稳</div></td>
+                <td style="color:#333;font-weight:bold;">-0.13%</td>
+                <td style="color:#d93025;">0.455<br><small>+2.94%</small></td>
+                <td>0.456</td>
+                <td>27.13亿</td>
+            </tr></tbody>
+            </table>
+        </div>
+        <details class="guide" open>
+            <summary>💡 看不懂指标？30 秒大白话速览（点击可收起）</summary>
+            <ul>
+                <li><strong>IOPV（盘中参考净值）</strong>：这只 ETF 背后一篮子股票「实际值多少钱」的盘中估价，可以把它当成“标价参考线”。</li>
+                <li><strong>实时溢价率</strong>：你现在买的价格和 IOPV 的差价比例。<strong>红色 + 号（溢价）</strong>说明大家抢着买、比实际值买贵了；<strong>绿色 - 号（折价）</strong>说明卖得急、卖便宜了。多数 A 股 ETF 平时在 ±0.2% 内晃动，跨境类 ETF 常因外汇额度偏紧而长期偏贵。</li>
+                <li><strong>放量溢价 / 放量折价</strong>：当天成交额达到 <strong>1亿元</strong> 且溢价 ≥ <strong>+0.50%</strong> 或折价 ≤ <strong>-0.50%</strong>。加“放量”门槛是为了过滤冷门小单乱晃，只提醒有真金白银参与的信号。</li>
+                <li><strong>放量拉升 / 放量下挫</strong>（未取到 IOPV 时自动切换）：当天成交额 ≥ <strong>1亿元</strong> 且涨跌幅达到 <strong>±1.50%</strong>，用来观察短期买卖强弱。</li>
+                <li><strong>日内振幅 / 最低-最高</strong>（备用模式显示）：当天最高价和最低价波动幅度，数字越大说明多空分歧越大、走得越折腾。</li>
+                <li><strong>成交额</strong>：当天累计买卖了多少钱。数字越大，说明关注度越高、平时挂单买卖越顺畅。</li>
+            </ul>
+            <div class="note">
+                提示：上交所、深交所仅在收盘后公布 ETF 确切的份额变动，所以盘中的“放量/溢价/拉升”反映的是<strong>场内买卖情绪和价格热度</strong>，不等同于确切的大资金净申购。本页面仅作个人行情观察参考，不构成投资建议。
+            </div>
+        </details>
     </div>
 </body>
 </html>
