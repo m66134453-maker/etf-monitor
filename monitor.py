@@ -9,8 +9,9 @@ import akshare as ak
 # 关注池：留空 [] 则自动展示并监控全市场成交额前 50 的活跃 ETF
 WATCHLIST = ["510300", "510500", "588000", "512480", "513050"]
 
-PREMIUM_THRESHOLD = 0.30     # 溢价率预警线 (%)
-DISCOUNT_THRESHOLD = -0.30   # 折价率预警线 (%)
+PREMIUM_THRESHOLD = 0.30     # 溢价率预警线 (%)（东方财富数据源生效）
+DISCOUNT_THRESHOLD = -0.30   # 折价率预警线 (%)（东方财富数据源生效）
+PCT_THRESHOLD = 1.50         # 涨跌幅异动预警线 (%)（新浪备用源生效）
 MIN_TURNOVER = 100_000_000   # 最小成交额门槛 (1亿元)
 # =================================================
 
@@ -36,43 +37,69 @@ def send_bark(title: str, content: str):
     print("Bark 推送成功！")
 
 
-def fetch_etf_data(retries=3):
-    for i in range(retries):
+def fetch_etf_data():
+    """优先拉取东方财富（含IOPV），若海外IP被拦截则自动切换新浪财经"""
+    try:
+        print("尝试拉取东方财富 ETF 数据...")
+        df = ak.fund_etf_spot_em()
+        return df, "eastmoney"
+    except Exception as e:
+        print(f"东方财富接口不可用 ({e})，自动切换至新浪财经数据源...")
+
+    for i in range(3):
         try:
-            return ak.fund_etf_spot_em()
+            df = ak.fund_etf_category_sina(symbol="ETF基金")
+            # 新浪代码带 sh/sz 前缀，统一去掉以匹配 6 位数字代码
+            df["代码"] = df["代码"].astype(str).str.replace(r"^(sh|sz)", "", regex=True)
+            return df, "sina"
         except Exception as e:
-            print(f"第 {i+1} 次拉取失败: {e}")
-            time.sleep(5)
-    raise RuntimeError("多次拉取 ETF 数据均失败")
+            print(f"新浪接口第 {i+1} 次拉取失败: {e}")
+            time.sleep(3)
+    raise RuntimeError("所有数据源均拉取失败")
 
 
-def generate_html(df: pd.DataFrame, update_time: str):
+def generate_html(df: pd.DataFrame, update_time: str, source: str):
     """生成手机/电脑自适应的 ETF 看板网页 (index.html)"""
-    df_sorted = df.sort_values(by="实时溢价率", ascending=False)
+    sort_col = "实时溢价率" if source == "eastmoney" else "涨跌幅"
+    df_sorted = df.sort_values(by=sort_col, ascending=False)
     rows_html = ""
-    for _, r in df_sorted.iterrows():
-        prem = r["实时溢价率"]
-        pct = r["涨跌幅"]
-        turnover_yi = r["成交额"] / 1e8
 
-        prem_color = "#d93025" if prem >= PREMIUM_THRESHOLD else ("#188038" if prem <= DISCOUNT_THRESHOLD else "#333")
+    for _, r in df_sorted.iterrows():
+        pct = r["涨跌幅"] if pd.notna(r["涨跌幅"]) else 0.0
+        price = r["最新价"] if pd.notna(r["最新价"]) else 0.0
+        turnover_yi = (r["成交额"] / 1e8) if pd.notna(r["成交额"]) else 0.0
         pct_color = "#d93025" if pct > 0 else ("#188038" if pct < 0 else "#333")
+
         badge = ""
-        if prem >= PREMIUM_THRESHOLD and r["成交额"] >= MIN_TURNOVER:
-            badge = '<span class="tag hot">放量溢价</span>'
-        elif prem <= DISCOUNT_THRESHOLD and r["成交额"] >= MIN_TURNOVER:
-            badge = '<span class="tag cold">放量折价</span>'
+        if source == "eastmoney":
+            prem = r["实时溢价率"]
+            prem_text = f"{prem:+.2f}%"
+            iopv_text = f"{r['IOPV实时估值']:.3f}"
+            prem_color = "#d93025" if prem >= PREMIUM_THRESHOLD else ("#188038" if prem <= DISCOUNT_THRESHOLD else "#333")
+            if prem >= PREMIUM_THRESHOLD and r["成交额"] >= MIN_TURNOVER:
+                badge = '<span class="tag hot">放量溢价</span>'
+            elif prem <= DISCOUNT_THRESHOLD and r["成交额"] >= MIN_TURNOVER:
+                badge = '<span class="tag cold">放量折价</span>'
+        else:
+            prem_text = "--"
+            iopv_text = "--"
+            prem_color = "#999"
+            if pct >= PCT_THRESHOLD and r["成交额"] >= MIN_TURNOVER:
+                badge = '<span class="tag hot">放量拉升</span>'
+            elif pct <= -PCT_THRESHOLD and r["成交额"] >= MIN_TURNOVER:
+                badge = '<span class="tag cold">放量下挫</span>'
 
         rows_html += f"""
         <tr>
             <td><strong>{r['名称']}</strong><br><span class="code">{r['代码']}</span> {badge}</td>
-            <td style="color:{prem_color};font-weight:bold;">{prem:+.2f}%</td>
-            <td style="color:{pct_color};">{r['最新价']:.3f}<br><small>{pct:+.2f}%</small></td>
-            <td>{r['IOPV实时估值']:.3f}</td>
+            <td style="color:{prem_color};font-weight:bold;">{prem_text}</td>
+            <td style="color:{pct_color};">{price:.3f}<br><small>{pct:+.2f}%</small></td>
+            <td>{iopv_text}</td>
             <td>{turnover_yi:.2f}亿</td>
         </tr>
         """
 
+    source_label = "东方财富" if source == "eastmoney" else "新浪财经（备用源）"
     html = f"""<!DOCTYPE html>
 <html lang="zh-CN">
 <head>
@@ -96,7 +123,7 @@ def generate_html(df: pd.DataFrame, update_time: str):
 <body>
     <div class="container">
         <h2>📊 场内 ETF 实时流向看板</h2>
-        <div class="meta">最后更新时间：{update_time}（交易时段每30分钟自动刷新）</div>
+        <div class="meta">最后更新：{update_time} | 数据源：{source_label}</div>
         <table>
             <thead>
                 <tr>
@@ -123,7 +150,7 @@ def main():
     beijing_tz = datetime.timezone(datetime.timedelta(hours=8))
     now_str = datetime.datetime.now(beijing_tz).strftime("%Y-%m-%d %H:%M")
 
-    df = fetch_etf_data()
+    df, source = fetch_etf_data()
     for col in ["最新价", "涨跌幅", "成交额", "IOPV实时估值"]:
         if col in df.columns:
             df[col] = pd.to_numeric(df[col], errors="coerce")
@@ -133,21 +160,32 @@ def main():
     else:
         target_df = df.sort_values(by="成交额", ascending=False).head(50).copy()
 
-    target_df = target_df[(target_df["IOPV实时估值"] > 0) & (target_df["最新价"].notna())].copy()
-    target_df["实时溢价率"] = (target_df["最新价"] - target_df["IOPV实时估值"]) / target_df["IOPV实时估值"] * 100
+    if source == "eastmoney":
+        target_df = target_df[(target_df["IOPV实时估值"] > 0) & (target_df["最新价"].notna())].copy()
+        target_df["实时溢价率"] = (target_df["最新价"] - target_df["IOPV实时估值"]) / target_df["IOPV实时估值"] * 100
+    else:
+        target_df = target_df[target_df["最新价"].notna()].copy()
+        target_df["实时溢价率"] = 0.0
 
-    generate_html(target_df, now_str)
+    generate_html(target_df, now_str, source)
 
     alerts = []
     for _, row in target_df.iterrows():
         if pd.isna(row["成交额"]) or row["成交额"] < MIN_TURNOVER:
             continue
-        prem = row["实时溢价率"]
         signal = None
-        if prem >= PREMIUM_THRESHOLD:
-            signal = f"🔥溢价 +{prem:.2f}%"
-        elif prem <= DISCOUNT_THRESHOLD:
-            signal = f"❄️折价 {prem:.2f}%"
+        if source == "eastmoney":
+            prem = row["实时溢价率"]
+            if prem >= PREMIUM_THRESHOLD:
+                signal = f"🔥溢价 +{prem:.2f}%"
+            elif prem <= DISCOUNT_THRESHOLD:
+                signal = f"❄️折价 {prem:.2f}%"
+        else:
+            pct = row["涨跌幅"]
+            if pct >= PCT_THRESHOLD:
+                signal = f"🔥放量拉升 {pct:+.2f}%"
+            elif pct <= -PCT_THRESHOLD:
+                signal = f"❄️放量下挫 {pct:+.2f}%"
 
         if signal:
             alerts.append(
@@ -158,12 +196,13 @@ def main():
     if alerts:
         send_bark(f"📊 ETF流向异动 ({now_str})", "\n\n".join(alerts))
     elif IS_MANUAL_RUN:
-        top5 = target_df.sort_values(by="实时溢价率", ascending=False).head(5)
+        sort_col = "实时溢价率" if source == "eastmoney" else "涨跌幅"
+        top5 = target_df.sort_values(by=sort_col, ascending=False).head(5)
         lines = [
-            f"{r['名称']}({r['代码']})：溢价 {r['实时溢价率']:+.2f}% | 成交 {r['成交额']/1e8:.2f}亿"
+            f"{r['名称']}({r['代码']})：涨跌 {r['涨跌幅']:+.2f}% | 成交 {r['成交额']/1e8:.2f}亿"
             for _, r in top5.iterrows()
         ]
-        send_bark(f"✅ ETF监控测试成功 ({now_str})", "网页已更新！当前无异动，溢价前5：\n" + "\n".join(lines))
+        send_bark(f"✅ ETF监控测试成功 ({now_str})", "网页已更新！当前无异动，关注池前5：\n" + "\n".join(lines))
 
 
 if __name__ == "__main__":
