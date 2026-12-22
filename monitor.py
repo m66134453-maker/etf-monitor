@@ -838,7 +838,7 @@ def build_date_mismatch_bar_html(quote_date: str, history: dict, exch_pair_stale
     return f'<div class="mismatch-bar">📅 <strong>口径提示</strong>：{body}</div>'
 
 
-def _fmt_missing_codes(missing_codes: list, stale_codes: list) -> str:
+def _fmt_missing_codes(missing_codes: list, stale_codes: list = None) -> str:
     if not missing_codes:
         return ""
     stale_set = set(stale_codes or [])
