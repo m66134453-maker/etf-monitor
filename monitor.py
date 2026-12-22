@@ -6,6 +6,7 @@ import random
 import datetime
 import argparse
 import html as html_lib
+from collections import Counter
 import requests
 import pandas as pd
 import akshare as ak
@@ -24,17 +25,19 @@ WATCHLIST = [
     "513180", "513050", "513100",
 ]
 
-PREMIUM_THRESHOLD = 0.50     # 溢价率预警线 (%)（有 IOPV 数据时生效）
-DISCOUNT_THRESHOLD = -0.50   # 折价率预警线 (%)（有 IOPV 数据时生效）
-PCT_THRESHOLD = 1.50         # 涨跌幅异动预警线 (%)（无 IOPV 数据时生效）
-MIN_TURNOVER = 100_000_000   # 最小成交额门槛 (1亿元)
-MIN_NET_FLOW = 50_000_000    # 显著净申赎提示门槛 (5000万元)
+PREMIUM_THRESHOLD = 0.50       # 溢价率预警线 (%)（有 IOPV 数据时生效）
+DISCOUNT_THRESHOLD = -0.50     # 折价率预警线 (%)（有 IOPV 数据时生效）
+PCT_THRESHOLD = 1.50           # 涨跌幅异动预警线 (%)（无 IOPV 数据时生效）
+MIN_TURNOVER = 100_000_000     # 最小成交额门槛 (1亿元)
+MIN_NET_FLOW = 50_000_000      # 显著净申赎提示门槛 (5000万元)
+STALE_RATIO_THRESHOLD = 0.70   # 同市场 ≥70% 标的份额完全不变，判定为「份额源未日更」
+STALE_MIN_COMMON = 5           # 触发未日更自检所需的最少共同标的数量
 # =================================================
 
 RAW_BARK_URL = os.environ.get("BARK_URL", "").strip()
 IS_MANUAL_RUN = os.environ.get("GITHUB_EVENT_NAME") == "workflow_dispatch"
 HISTORY_FILE = "shares_history.json"
-MAX_HISTORY_DATES = 10       # 每个交易所最多保留最近 10 个统计日的份额记录
+MAX_HISTORY_DATES = 10         # 每个交易所最多保留最近 10 个统计日（趋势图阶段再放宽）
 
 # 攻防阵营定义（未列出的代码会自动按名称关键词归类）
 CAMP_BY_CODE = {
@@ -124,7 +127,7 @@ def normalize_date_str(val) -> str:
     if val is None or (isinstance(val, float) and pd.isna(val)):
         return ""
     s = str(val).strip()
-    m = re.search(r"(\d{4})[-/年]?(\d{2})[-/月]?(\d{2})", s)
+    m = re.search(r"(20\d{2})[-/年]?(\d{2})[-/月]?(\d{2})", s)
     if m:
         return f"{m.group(1)}-{m.group(2)}-{m.group(3)}"
     return ""
@@ -148,7 +151,7 @@ def send_bark(title: str, content: str):
     print("Bark 推送成功！")
 
 
-# ================= 历史份额持久化 =================
+# ================= 历史份额持久化与自检 =================
 
 def load_shares_history() -> dict:
     if os.path.exists(HISTORY_FILE):
@@ -180,13 +183,25 @@ def save_shares_history(history: dict):
     print(f"份额记录已保存至 {HISTORY_FILE}（SSE {len(history.get('sse', {}))} 天, SZSE {len(history.get('szse', {}))} 天）")
 
 
-def snapshots_are_identical(snap_a: dict, snap_b: dict) -> bool:
-    """判断两份份额快照是否完全未更新，避免假期/未发布时写入假零变动"""
-    common = [c for c in snap_a if c in snap_b and snap_a[c] > 0 and snap_b[c] > 0]
-    if len(common) < 5:
-        return False
-    same = sum(1 for c in common if abs(snap_a[c] - snap_b[c]) < 1.0)
-    return (same / len(common)) >= 0.995
+def inspect_snapshot_staleness(snap_old: dict, snap_new: dict) -> tuple[bool, float, int, int]:
+    """检测两份快照是否 ≥70% 标的一模一样（防止把份额源滞后误算成 +0）"""
+    common = [c for c in snap_old if c in snap_new and snap_old[c] > 0 and snap_new[c] > 0]
+    if len(common) < STALE_MIN_COMMON:
+        return False, 0.0, 0, len(common)
+    same = sum(1 for c in common if abs(snap_old[c] - snap_new[c]) < 1.0)
+    ratio = same / len(common)
+    return ratio >= STALE_RATIO_THRESHOLD, ratio, same, len(common)
+
+
+def evaluate_exchange_pair_stale(history: dict, exch: str) -> dict:
+    """检查已入库最近两日快照是否触发 ≥70% 未日更自检"""
+    store = history.get(exch, {})
+    dates = sorted(store.keys())
+    if len(dates) < 2:
+        return {"pair_stale": False, "ratio": 0.0, "same": 0, "common": 0, "curr_date": dates[-1] if dates else "", "prev_date": ""}
+    prev_d, curr_d = dates[-2], dates[-1]
+    is_stale, ratio, same, common = inspect_snapshot_staleness(store[prev_d], store[curr_d])
+    return {"pair_stale": is_stale, "ratio": ratio, "same": same, "common": common, "curr_date": curr_d, "prev_date": prev_d}
 
 
 def normalize_to_shares(raw_map: dict, price_map: dict, declared_unit: str = "", label: str = "") -> dict:
@@ -209,22 +224,37 @@ def normalize_to_shares(raw_map: dict, price_map: dict, declared_unit: str = "",
     top3 = matched_aum[:min(3, len(matched_aum))]
     top3_median = top3[len(top3) // 2]
 
-    factor = None
     if 1e9 <= top3_median <= 1e13:
-        factor = 1.0
-        unit_name = "份"
-    elif 1e5 <= top3_median < 5e8:
-        factor = 10000.0
-        unit_name = "万份"
+        factor, unit_name = 1.0, "份"
+    elif 1e5 <= top3_median < 1e9:
+        factor, unit_name = 10000.0, "万份"
     elif 10 <= top3_median < 1e5:
-        factor = 1e8
-        unit_name = "亿份"
+        factor, unit_name = 1e8, "亿份"
     else:
         print(f"[{label}] 警告：头部 ETF 估算规模异常 (top3_median={top3_median:.2f})，放弃本次入库以防单位错误")
         return {}
 
     print(f"[{label}] 单位校验通过：识别为「{unit_name}」(x{factor:g})，头部估算规模约 {top3_median * factor / 1e8:.1f} 亿")
     return {c: round(v * factor, 2) for c, v in raw_map.items() if v > 0}
+
+
+def _parse_cn_number(text: str):
+    """兼容千分位、HTML标签以及 万/亿 后缀"""
+    s = re.sub(r"<[^>]+>", "", str(text or "")).replace(",", "").strip()
+    if not s or s in ("--", "-", "None", "null"):
+        return None
+    m = re.search(r"(-?\d+(?:\.\d+)?)", s)
+    if not m:
+        return None
+    val = float(m.group(1))
+    has_unit = False
+    if "亿" in s:
+        val *= 1e8
+        has_unit = True
+    elif "万" in s:
+        val *= 1e4
+        has_unit = True
+    return val, has_unit
 
 
 # ================= 上交所 / 深交所份额采集 =================
@@ -242,7 +272,7 @@ def fetch_sse_shares_for_date(date_dash: str, price_map: dict) -> tuple[str, dic
             if df is not None and not df.empty:
                 cols = list(df.columns)
                 code_col = next((c for c in cols if "代码" in str(c)), None)
-                share_col = next((c for c in cols if "份额" in str(c) or "规模" in str(c)), None)
+                share_col = next((c for c in cols if ("份额" in str(c) or "规模" in str(c)) and "元" not in str(c)), None)
                 date_col = next((c for c in cols if "日期" in str(c)), None)
                 if code_col and share_col:
                     for _, row in df.iterrows():
@@ -250,11 +280,10 @@ def fetch_sse_shares_for_date(date_dash: str, price_map: dict) -> tuple[str, dic
                         if not code_m:
                             continue
                         code = code_m.group(1)
-                        val_s = str(row[share_col]).replace(",", "").strip()
-                        try:
-                            val = float(val_s)
-                        except ValueError:
+                        parsed = _parse_cn_number(row[share_col])
+                        if parsed is None:
                             continue
+                        val, _ = parsed
                         if val > 0:
                             raw_map[code] = val
                         if date_col and not actual_date:
@@ -293,11 +322,10 @@ def fetch_sse_shares_for_date(date_dash: str, price_map: dict) -> tuple[str, dic
             if not code_m:
                 continue
             code = code_m.group(1)
-            vol_raw = str(item.get("TOT_VOL", "")).replace(",", "").strip()
-            try:
-                val = float(vol_raw)
-            except ValueError:
+            parsed = _parse_cn_number(item.get("TOT_VOL", ""))
+            if parsed is None:
                 continue
+            val, _ = parsed
             if val > 0:
                 raw_map[code] = val
             if not actual_date and item.get("STAT_DATE"):
@@ -312,8 +340,9 @@ def fetch_sse_shares_for_date(date_dash: str, price_map: dict) -> tuple[str, dic
 
 
 def sync_sse_history(history: dict, price_map: dict, now_bjt: datetime.datetime) -> bool:
-    """回溯最近 12 天，确保至少拥有最新 2 个公开日的上交所份额数据"""
+    """回溯最近 12 天，确保至少拥有最新 2 个公开日的上交所份额数据，并执行 ≥70% 未日更自检"""
     sse_store = history.setdefault("sse", {})
+    meta = history.setdefault("meta", {})
     had_two = len(sse_store) >= 2
     found_new = False
     found_dates = set()
@@ -324,7 +353,6 @@ def sync_sse_history(history: dict, price_map: dict, now_bjt: datetime.datetime)
             continue
         date_dash = d.strftime("%Y-%m-%d")
         if date_dash in sse_store and had_two and offset > 0:
-            # 已有该日记录且历史够两天，无需重复向后扫太多
             found_dates.add(date_dash)
             if len(found_dates) >= 2:
                 break
@@ -334,12 +362,18 @@ def sync_sse_history(history: dict, price_map: dict, now_bjt: datetime.datetime)
         if snap and actual_date:
             prev_keys = sorted(k for k in sse_store.keys() if k < actual_date)
             if actual_date not in sse_store:
-                if prev_keys and snapshots_are_identical(snap, sse_store[prev_keys[-1]]):
-                    print(f"[SSE] {actual_date} 与 {prev_keys[-1]} 份额完全相同，跳过重复写入")
-                else:
-                    sse_store[actual_date] = snap
-                    found_new = True
-                    print(f"[SSE] 已新增 {actual_date} 份额快照（{len(snap)} 只）")
+                if prev_keys:
+                    is_stale, ratio, same, common = inspect_snapshot_staleness(sse_store[prev_keys[-1]], snap)
+                    if is_stale:
+                        msg = f"上交所 {actual_date} 与 {prev_keys[-1]} 有 {ratio*100:.1f}%（{same}/{common} 只）完全相同，疑似份额源未日更，跳过写入"
+                        print(f"[SSE] {msg}")
+                        meta["sse_stale_note"] = msg
+                        found_dates.add(actual_date)
+                        continue
+                sse_store[actual_date] = snap
+                found_new = True
+                meta["sse_stale_note"] = ""
+                print(f"[SSE] 已新增 {actual_date} 份额快照（{len(snap)} 只）")
             found_dates.add(actual_date)
             if len(found_dates) >= 2 and had_two:
                 break
@@ -347,27 +381,40 @@ def sync_sse_history(history: dict, price_map: dict, now_bjt: datetime.datetime)
                 break
         time.sleep(0.5)
 
-    history.setdefault("meta", {})["sse_status"] = (
-        "ok" if len(sse_store) >= 2 else ("init" if len(sse_store) == 1 else "unavailable")
+    pair_info = evaluate_exchange_pair_stale(history, "sse")
+    meta["sse_status"] = (
+        "stale" if pair_info["pair_stale"]
+        else ("ok" if len(sse_store) >= 2 else ("init" if len(sse_store) == 1 else "unavailable"))
     )
+    if pair_info["pair_stale"]:
+        meta["sse_stale_note"] = (
+            f"上交所 {pair_info['curr_date']} 与 {pair_info['prev_date']} 有 "
+            f"{pair_info['ratio']*100:.1f}%（{pair_info['same']}/{pair_info['common']} 只）完全相同，已标记未日更"
+        )
     return found_new
 
 
 def fetch_szse_shares_latest(price_map: dict) -> tuple[str, dict]:
-    """拉取深交所最新 ETF 份额快照（CATALOGID=1945）"""
+    """拉取深交所最新 ETF 份额快照（CATALOGID=1945），自动识别列名并输出诊断日志"""
     url = "https://www.szse.cn/api/report/ShowReport/data"
     headers = {
-        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
         "Referer": "https://www.szse.cn/market/product/list/etfList/index.html",
         "X-Request-Type": "ajax",
         "X-Requested-With": "XMLHttpRequest",
+        "Accept": "application/json, text/javascript, */*; q=0.01",
     }
-    raw_map = {}
+    raw_entries = []
     declared_unit = ""
     actual_date = ""
+    code_key = ""
+    share_key = ""
+    session = requests.Session()
 
     try:
-        for page in range(1, 20):
+        page = 1
+        max_pages = 60
+        while page <= max_pages:
             params = {
                 "SHOWTYPE": "JSON",
                 "CATALOGID": "1945",
@@ -375,68 +422,130 @@ def fetch_szse_shares_latest(price_map: dict) -> tuple[str, dict]:
                 "PAGENO": str(page),
                 "random": str(random.random()),
             }
-            resp = requests.get(url, params=params, headers=headers, timeout=15)
+            resp = session.get(url, params=params, headers=headers, timeout=15)
             resp.raise_for_status()
-            payload = resp.json()
+            try:
+                payload = resp.json()
+            except ValueError:
+                print(
+                    f"[SZSE] 第 {page} 页返回非 JSON（status={resp.status_code}, "
+                    f"content-type={resp.headers.get('Content-Type', '')}），"
+                    f"内容预览: {resp.text[:250]!r}"
+                )
+                return "", {}
+
             if not payload or not isinstance(payload, list):
+                print(f"[SZSE] 第 {page} 页返回结构异常: {str(payload)[:250]}")
                 break
+
             tab = payload[0]
             meta = tab.get("metadata") or {}
             cols = meta.get("cols") or {}
-            if not declared_unit and isinstance(cols, dict):
-                col_text = str(cols.get("dqgm", "")) + " " + " ".join(
-                    str(v) for k, v in cols.items() if "规模" in str(v) or "份额" in str(v)
-                )
-                if "亿" in col_text:
-                    declared_unit = "yi"
-                elif "万" in col_text:
-                    declared_unit = "wan"
-                elif "份" in col_text:
-                    declared_unit = "share"
-
-            if not actual_date and meta.get("subname"):
-                actual_date = normalize_date_str(meta.get("subname"))
-
             rows = tab.get("data") or []
+
+            if page == 1:
+                if isinstance(cols, dict) and cols:
+                    for k, label in cols.items():
+                        lb = str(label)
+                        if not code_key and "代码" in lb and "简称" not in lb and "名称" not in lb:
+                            code_key = k
+                    # 优先匹配含“份额”的列，排除含“元”的金额规模列
+                    for kw in ("份额", "规模"):
+                        if share_key:
+                            break
+                        for k, label in cols.items():
+                            lb = str(label)
+                            if kw in lb and "元" not in lb and not any(x in lb for x in ("变动", "占比", "比例")):
+                                share_key = k
+                                if "亿" in lb:
+                                    declared_unit = "yi"
+                                elif "万" in lb:
+                                    declared_unit = "wan"
+                                elif "份" in lb:
+                                    declared_unit = "share"
+                                break
+                    print(f"[SZSE] 表头cols={cols} | 识别code_key={code_key!r}, share_key={share_key!r}, unit={declared_unit or 'auto'}")
+
+                if not actual_date and meta.get("subname"):
+                    actual_date = normalize_date_str(meta.get("subname"))
+
+                if rows:
+                    print(f"[SZSE] 首行样本: {rows[0]}")
+                else:
+                    print(f"[SZSE] 第 1 页无数据，metadata={meta}")
+                    break
+
+                raw_pc = meta.get("pagecount")
+                if raw_pc is not None:
+                    try:
+                        max_pages = min(int(raw_pc), 60)
+                        print(f"[SZSE] 接口声明总页数={raw_pc}（本次上限={max_pages}）")
+                    except (TypeError, ValueError):
+                        pass
+                else:
+                    print("[SZSE] metadata 未返回 pagecount，将自动翻页至空页（上限 60 页）")
+
             if not rows:
                 break
 
             for item in rows:
-                # 在常见字段中提取 6 位深市 ETF 代码
                 code = ""
-                for key in ("sys_key", "jjdm", "证券代码", "基金代码"):
+                code_candidates = ([code_key] if code_key else []) + ["sys_key", "jjdm", "zqdm", "证券代码", "基金代码"]
+                for key in code_candidates:
+                    if key not in item:
+                        continue
                     raw_c = re.sub(r"<[^>]+>", "", str(item.get(key, "")))
-                    m = re.search(r"\b(1[568]\d{4})\b", raw_c)
+                    m = re.search(r"(?<!\d)(1[568]\d{4})(?!\d)", raw_c)
                     if m:
                         code = m.group(1)
                         break
                 if not code:
                     continue
 
-                vol_raw = re.sub(r"<[^>]+>", "", str(item.get("dqgm", ""))).replace(",", "").strip()
-                try:
-                    val = float(vol_raw)
-                except ValueError:
+                vol_candidates = ([share_key] if share_key else []) + ["dqgm", "jjgm", "zfe", "fe"]
+                parsed = None
+                for key in vol_candidates:
+                    if key in item:
+                        parsed = _parse_cn_number(item.get(key, ""))
+                        if parsed is not None:
+                            break
+                if parsed is None:
                     continue
+                val, has_unit = parsed
                 if val > 0:
-                    raw_map[code] = val
+                    raw_entries.append((code, val, has_unit))
 
-            page_count = int(meta.get("pagecount") or 1)
-            if page >= page_count:
-                break
-            time.sleep(0.3)
+            page += 1
+            time.sleep(0.25)
 
-        if raw_map:
-            print(f"[SZSE] 获取最新份额快照共 {len(raw_map)} 只 ETF（声明单位: {declared_unit or 'auto'}）")
-            return actual_date, normalize_to_shares(raw_map, price_map, declared_unit, "SZSE")
+        raw_map = {}
+        if raw_entries:
+            if any(u for _, _, u in raw_entries):
+                unit_mult = {"yi": 1e8, "wan": 1e4, "share": 1.0}.get(declared_unit, 1.0)
+                for c, v, u in raw_entries:
+                    raw_map[c] = v if u else v * unit_mult
+                effective_unit = "share"
+            else:
+                for c, v, _ in raw_entries:
+                    raw_map[c] = v
+                effective_unit = declared_unit
+
+            print(f"[SZSE] 获取最新份额快照共 {len(raw_map)} 只 ETF（unit={effective_unit or 'auto'}）")
+            if WATCHLIST:
+                missing_watch = [c for c in WATCHLIST if str(c).startswith(("15", "16", "18")) and c not in raw_map]
+                if missing_watch:
+                    print(f"[SZSE] 关注池中未匹配到的深市 ETF: {missing_watch}")
+            return actual_date, normalize_to_shares(raw_map, price_map, effective_unit, "SZSE")
+
+        print("[SZSE] 解析完成但未提取到任何记录，请查看上方 表头cols 与 首行样本")
     except Exception as e:
-        print(f"[SZSE] 直连获取失败: {e}")
+        print(f"[SZSE] 直连获取失败: {type(e).__name__}: {e}")
 
     return "", {}
 
 
 def guess_szse_stat_date(now_bjt: datetime.datetime) -> str:
-    """深交所列表若不返回统计日期：交易日 15:00 后记为当日，否则回退上一工作日"""
+    """深交所列表若不返回统计日期：工作日 15:00 后记为当日，否则回退上一工作日"""
     d = now_bjt.date()
     if d.weekday() < 5 and now_bjt.time() >= datetime.time(15, 0):
         return d.strftime("%Y-%m-%d")
@@ -448,27 +557,57 @@ def guess_szse_stat_date(now_bjt: datetime.datetime) -> str:
 
 def sync_szse_history(history: dict, price_map: dict, now_bjt: datetime.datetime) -> bool:
     szse_store = history.setdefault("szse", {})
+    meta = history.setdefault("meta", {})
     actual_date, snap = fetch_szse_shares_latest(price_map)
     found_new = False
 
     if snap:
         stat_date = actual_date or guess_szse_stat_date(now_bjt)
-        prev_dates = sorted(szse_store.keys())
-        if prev_dates and snapshots_are_identical(snap, szse_store[prev_dates[-1]]):
-            print(f"[SZSE] 最新快照与 {prev_dates[-1]} 完全相同，暂未检测到更新")
+        prev_dates = sorted(k for k in szse_store.keys() if k < stat_date)
+        if stat_date in szse_store:
+            # 同日重跑时仅在确实有更新时覆写
+            if prev_dates:
+                is_stale, ratio, _, _ = inspect_snapshot_staleness(szse_store[prev_dates[-1]], snap)
+                if not is_stale:
+                    szse_store[stat_date] = snap
+                    meta["szse_stale_note"] = ""
+                    print(f"[SZSE] 已刷新 {stat_date} 份额快照（{len(snap)} 只）")
+            else:
+                szse_store[stat_date] = snap
         else:
-            if stat_date not in szse_store:
+            if prev_dates:
+                is_stale, ratio, same, common = inspect_snapshot_staleness(szse_store[prev_dates[-1]], snap)
+                if is_stale:
+                    msg = f"深交所最新检查（{stat_date}）与 {prev_dates[-1]} 有 {ratio*100:.1f}%（{same}/{common} 只）完全相同，暂未检测到日更"
+                    print(f"[SZSE] {msg}")
+                    meta["szse_stale_note"] = msg
+                else:
+                    szse_store[stat_date] = snap
+                    found_new = True
+                    meta["szse_stale_note"] = ""
+                    print(f"[SZSE] 已保存 {stat_date} 份额快照（{len(snap)} 只）")
+            else:
+                szse_store[stat_date] = snap
                 found_new = True
-            szse_store[stat_date] = snap
-            print(f"[SZSE] 已保存 {stat_date} 份额快照（{len(snap)} 只）")
+                meta["szse_stale_note"] = ""
+                print(f"[SZSE] 已完成首日建档 {stat_date}（{len(snap)} 只）")
+    else:
+        meta["szse_stale_note"] = "深交所份额本次未拉取成功，请查看 Actions 中 [SZSE] 日志"
 
-    history.setdefault("meta", {})["szse_status"] = (
-        "ok" if len(szse_store) >= 2 else ("init" if len(szse_store) == 1 else "unavailable")
+    pair_info = evaluate_exchange_pair_stale(history, "szse")
+    meta["szse_status"] = (
+        "stale" if pair_info["pair_stale"]
+        else ("ok" if len(szse_store) >= 2 else ("init" if len(szse_store) == 1 else "unavailable"))
     )
+    if pair_info["pair_stale"]:
+        meta["szse_stale_note"] = (
+            f"深交所 {pair_info['curr_date']} 与 {pair_info['prev_date']} 有 "
+            f"{pair_info['ratio']*100:.1f}%（{pair_info['same']}/{pair_info['common']} 只）完全相同，已标记未日更"
+        )
     return found_new
 
 
-def get_etf_share_info(code: str, ref_price: float, history: dict) -> dict:
+def get_etf_share_info(code: str, ref_price: float, history: dict, exch_pair_stale: dict) -> dict:
     """提取某只 ETF 最近两个可用统计日的份额变化与估算净申赎金额"""
     exch = "sse" if str(code).strip().startswith("5") else "szse"
     store = history.get(exch, {})
@@ -476,20 +615,38 @@ def get_etf_share_info(code: str, ref_price: float, history: dict) -> dict:
     matched = [(d, store[d][code]) for d in dates if code in store[d] and store[d][code] > 0]
 
     if not matched:
-        return {"status": "none", "exch": exch}
+        return {"status": "none", "exch": exch, "curr_shares": None, "est_aum": None, "delta_shares": None, "net_flow": None, "curr_date": "", "prev_date": ""}
+
+    curr_date, curr_shares = matched[0]
+    est_aum = curr_shares * ref_price if (ref_price and ref_price > 0) else None
+
     if len(matched) == 1:
         return {
             "status": "init",
             "exch": exch,
-            "curr_date": matched[0][0],
-            "curr_shares": matched[0][1],
+            "curr_date": curr_date,
             "prev_date": "",
+            "curr_shares": curr_shares,
+            "est_aum": est_aum,
             "delta_shares": None,
             "net_flow": None,
         }
 
-    curr_date, curr_shares = matched[0]
     prev_date, prev_shares = matched[1]
+    pair_info = exch_pair_stale.get(exch, {})
+    if pair_info.get("pair_stale") and curr_date == pair_info.get("curr_date") and prev_date == pair_info.get("prev_date"):
+        # 整片交易所份额源未日更：保留总份额作权重估算，但变动置空标「未日更」
+        return {
+            "status": "stale",
+            "exch": exch,
+            "curr_date": curr_date,
+            "prev_date": prev_date,
+            "curr_shares": curr_shares,
+            "est_aum": est_aum,
+            "delta_shares": None,
+            "net_flow": None,
+        }
+
     delta_shares = curr_shares - prev_shares
     net_flow = delta_shares * ref_price if (ref_price and ref_price > 0) else None
     return {
@@ -498,6 +655,7 @@ def get_etf_share_info(code: str, ref_price: float, history: dict) -> dict:
         "curr_date": curr_date,
         "prev_date": prev_date,
         "curr_shares": curr_shares,
+        "est_aum": est_aum,
         "delta_shares": delta_shares,
         "net_flow": net_flow,
     }
@@ -526,12 +684,13 @@ def fetch_etf_data():
     raise RuntimeError("所有数据源均拉取失败")
 
 
-def fetch_tencent_iopv(codes: list) -> dict:
-    """通过腾讯财经接口批量补充 ETF 的 IOPV（参考字段[78]）"""
+def fetch_tencent_iopv(codes: list) -> tuple[dict, str]:
+    """通过腾讯财经接口批量补充 ETF 的 IOPV（参考字段[78]）并提取行情日期（参考字段[30]）"""
     if not codes:
-        return {}
+        return {}, ""
     tx_codes = [("sh" + str(c).strip() if str(c).strip().startswith("5") else "sz" + str(c).strip()) for c in codes]
     result = {}
+    dates_seen = []
     headers = {"User-Agent": "Mozilla/5.0"}
 
     for start in range(0, len(tx_codes), 50):
@@ -547,6 +706,13 @@ def fetch_tencent_iopv(codes: list) -> dict:
                 code = left.strip()[-6:]
                 body = right.strip().strip(";").strip('"')
                 parts = body.split("~")
+                if len(parts) > 30:
+                    ts_clean = re.sub(r"[-:\s]", "", parts[30])
+                    m = re.match(r"^(20\d{2})(\d{2})(\d{2})\d{6}$", ts_clean)
+                    if m:
+                        yr = int(m.group(1))
+                        if 2020 <= yr <= 2035:
+                            dates_seen.append(f"{m.group(1)}-{m.group(2)}-{m.group(3)}")
                 if len(parts) > 78:
                     raw_iopv = parts[78].strip()
                     try:
@@ -557,7 +723,21 @@ def fetch_tencent_iopv(codes: list) -> dict:
                         continue
         except Exception as e:
             print(f"腾讯 IOPV 补充拉取失败: {e}")
-    return result
+
+    quote_date = Counter(dates_seen).most_common(1)[0][0] if dates_seen else ""
+    return result, quote_date
+
+
+def estimate_quote_date(now_bjt: datetime.datetime, tencent_date: str) -> str:
+    if tencent_date:
+        return tencent_date
+    d = now_bjt.date()
+    if d.weekday() < 5 and now_bjt.time() >= datetime.time(9, 30):
+        return d.strftime("%Y-%m-%d")
+    d -= datetime.timedelta(days=1)
+    while d.weekday() >= 5:
+        d -= datetime.timedelta(days=1)
+    return d.strftime("%Y-%m-%d")
 
 
 # ================= 网页渲染模块 =================
@@ -577,7 +757,7 @@ def build_plain_hint(
     if turnover < MIN_TURNOVER:
         return "", f"成交不足 {min_t_label}，参考意义较弱"
 
-    # 若盘后份额日期与当前行情日一致，优先识别「真流入 vs 假热闹」
+    # 仅在份额日期与行情日期完全一致（且未触发未日更自检）时，才判断真流入 vs 假热闹
     if share_same_day and net_flow is not None:
         if pct >= 0.8 and net_flow <= -MIN_NET_FLOW:
             return '<span class="tag warn">警惕假热闹</span>', "价涨但份额净赎回，可能有大资金逢高兑现"
@@ -615,128 +795,194 @@ def build_plain_hint(
     return "", "窄幅震荡，方向暂不明显"
 
 
-def build_camp_panel_html(rows_data: list) -> tuple[str, str]:
-    """构建「一屏看懂今天资金在进攻还是防守」卡片，并返回给 Bark 用的简短结论"""
+def build_date_mismatch_bar_html(quote_date: str, history: dict, exch_pair_stale: dict) -> str:
+    """当行情日期与官方份额日期不一致或触发未日更提醒时，在顶部显式展示提醒条"""
+    sse_dates = sorted(history.get("sse", {}).keys())
+    szse_dates = sorted(history.get("szse", {}).keys())
+    sse_latest = sse_dates[-1] if sse_dates else ""
+    szse_latest = szse_dates[-1] if szse_dates else ""
+    meta = history.get("meta", {})
+
+    notes = []
+    if not sse_latest and not szse_latest:
+        notes.append("当前暂未入库任何官方份额数据，盘后份额列将显示「待更新」。")
+    else:
+        date_parts = []
+        if sse_latest:
+            st = "（未日更）" if exch_pair_stale.get("sse", {}).get("pair_stale") else ""
+            date_parts.append(f"上交所 {sse_latest}{st}")
+        else:
+            date_parts.append("上交所暂缺")
+
+        if szse_latest:
+            st = "（未日更）" if exch_pair_stale.get("szse", {}).get("pair_stale") else ""
+            date_parts.append(f"深交所 {szse_latest}{st}")
+        else:
+            date_parts.append("深交所暂缺")
+
+        mismatch = (sse_latest and sse_latest != quote_date) or (szse_latest and szse_latest != quote_date) or (not sse_latest) or (not szse_latest) or (sse_latest != szse_latest)
+        if mismatch:
+            notes.append(
+                f"当前行情日期为 <strong>{html_lib.escape(quote_date)}</strong>，份额最新仅至 <strong>{' / '.join(date_parts)}</strong>。"
+                "请分开解读「当日盘面情绪」与「上一披露日份额」，暂不混算“假热闹 / 越跌越买”。"
+            )
+
+    for key in ("sse_stale_note", "szse_stale_note"):
+        val = meta.get(key, "")
+        if val:
+            notes.append(html_lib.escape(val))
+
+    if not notes:
+        return ""
+    body = "<br>".join(f"• {n}" for n in notes) if len(notes) > 1 else notes[0]
+    return f'<div class="mismatch-bar">📅 <strong>口径提示</strong>：{body}</div>'
+
+
+def _fmt_missing_codes(missing_codes: list, stale_codes: list) -> str:
+    if not missing_codes:
+        return ""
+    stale_set = set(stale_codes or [])
+    if len(missing_codes) <= 2:
+        parts = [f"{c}(未日更)" if c in stale_set else c for c in missing_codes]
+        return f"缺 {'、'.join(parts)}"
+    extra = f"，含 {len(stale_set)} 只未日更" if stale_set else ""
+    return f"缺 {len(missing_codes)} 只{extra}"
+
+
+def _calc_camp_metrics(items: list) -> dict:
+    total = len(items)
+    if total == 0:
+        return {
+            "count": 0, "turnover": 0.0,
+            "eqAvg": None, "eqCov": 0,
+            "wtAvg": None, "wtCov": 0, "wtMissing": "",
+            "netFlow": None, "flowCov": 0, "flowMissing": "",
+            "leaderName": "", "leaderPct": None,
+        }
+
+    eq_items = [x for x in items if x["pct"] is not None]
+    eq_avg = (sum(x["pct"] for x in eq_items) / len(eq_items)) if eq_items else None
+
+    wt_items = [x for x in items if x["pct"] is not None and x["est_aum"] is not None and x["est_aum"] > 0]
+    wt_sum_aum = sum(x["est_aum"] for x in wt_items)
+    wt_avg = (sum(x["pct"] * x["est_aum"] for x in wt_items) / wt_sum_aum) if wt_sum_aum > 0 else None
+    wt_missing_codes = [x["code"] for x in items if x["est_aum"] is None or x["est_aum"] <= 0]
+
+    flow_items = [x for x in items if x["net_flow"] is not None]
+    net_flow = sum(x["net_flow"] for x in flow_items) if flow_items else None
+    flow_missing_codes = [x["code"] for x in items if x["net_flow"] is None]
+    flow_stale_codes = [x["code"] for x in items if x["share_status"] == "stale"]
+
+    leader = max(eq_items, key=lambda x: x["pct"]) if eq_items else None
+
+    return {
+        "count": total,
+        "turnover": sum(x["turnover"] for x in items),
+        "eqAvg": round(eq_avg, 4) if eq_avg is not None else None,
+        "eqCov": len(eq_items),
+        "wtAvg": round(wt_avg, 4) if wt_avg is not None else None,
+        "wtCov": len(wt_items),
+        "wtMissing": _fmt_missing_codes(wt_missing_codes),
+        "netFlow": round(net_flow, 2) if net_flow is not None else None,
+        "flowCov": len(flow_items),
+        "flowMissing": _fmt_missing_codes(flow_missing_codes, flow_stale_codes),
+        "leaderName": leader["name"] if leader else "",
+        "leaderPct": round(leader["pct"], 4) if leader else None,
+    }
+
+
+def build_camp_panel_html(rows_data: list) -> tuple[str, str, str]:
+    """构建支持「规模加权 / 等权」一键切换的攻防卡片，并返回 JSON 数据与 Bark 摘要"""
     buckets = {k: [] for k in CAMP_ORDER}
     for item in rows_data:
         buckets[item["camp"]].append(item)
 
-    def camp_stats(items: list) -> dict:
-        if not items:
-            return {"count": 0, "avg_pct": None, "turnover": 0.0, "net_flow": None, "leader": None}
-        pcts = [x["pct"] for x in items if x["pct"] is not None]
-        avg_pct = sum(pcts) / len(pcts) if pcts else None
-        turnover = sum(x["turnover"] for x in items)
-        flows = [x["net_flow"] for x in items if x["net_flow"] is not None]
-        net_flow = sum(flows) if flows else None
-        leader = max(items, key=lambda x: x["pct"] if x["pct"] is not None else -999)
-        return {"count": len(items), "avg_pct": avg_pct, "turnover": turnover, "net_flow": net_flow, "leader": leader}
+    atk = _calc_camp_metrics(buckets["attack"])
+    dfn = _calc_camp_metrics(buckets["defense"])
+    core = _calc_camp_metrics(buckets["core"])
+    cross = _calc_camp_metrics(buckets["cross"])
 
-    atk = camp_stats(buckets["attack"])
-    dfn = camp_stats(buckets["defense"])
-    core = camp_stats(buckets["core"])
-    cross = camp_stats(buckets["cross"])
-
-    if atk["avg_pct"] is None or dfn["avg_pct"] is None:
+    if atk["count"] == 0 or dfn["count"] == 0:
+        empty_json = json.dumps({"enabled": False}, ensure_ascii=False).replace("</", "<\\/")
         return (
             '<div class="camp-card"><div class="camp-title">🧭 攻防风向标</div>'
             '<div class="camp-sub">当前关注池未同时包含进攻与防守代表 ETF，暂无法对比攻防强弱。</div></div>',
+            empty_json,
             "",
         )
 
-    diff = atk["avg_pct"] - dfn["avg_pct"]
-    # 将差值映射到 [15%, 85%] 进度条区间
-    atk_width = max(15.0, min(85.0, 50.0 + (diff / 2.5) * 35.0))
-    dfn_width = 100.0 - atk_width
+    can_weighted = (atk["wtAvg"] is not None and dfn["wtAvg"] is not None)
+    default_mode = "weighted" if can_weighted else "equal"
 
-    if diff >= 0.50:
-        verdict = "偏进攻（成长/弹性领跑）"
-        verdict_color = "#dc2626"
-        verdict_bg = "#fef2f2"
-        verdict_icon = "🔥"
-        verdict_hint = "今天资金更愿意博高弹性方向，风险偏好偏高。"
-    elif diff <= -0.50:
-        verdict = "偏防守（红利/避险抗跌）"
-        verdict_color = "#2563eb"
-        verdict_bg = "#eff6ff"
-        verdict_icon = "🛡️"
-        verdict_hint = "今天资金偏好稳健与避险，注意追高弹性板块的风险。"
+    camp_payload = {
+        "enabled": True,
+        "defaultMode": default_mode,
+        "canWeighted": can_weighted,
+        "attack": atk,
+        "defense": dfn,
+        "core": core,
+        "cross": cross,
+    }
+    camp_json = json.dumps(camp_payload, ensure_ascii=False).replace("</", "<\\/")
+
+    # 初始服务端兜底文字（JS 加载后会按所选模式实时刷新）
+    atk_val = atk["wtAvg"] if default_mode == "weighted" else atk["eqAvg"]
+    dfn_val = dfn["wtAvg"] if default_mode == "weighted" else dfn["eqAvg"]
+    mode_txt = "规模加权" if default_mode == "weighted" else "等权"
+    if atk_val is not None and dfn_val is not None:
+        diff = atk_val - dfn_val
+        if diff >= 0.50:
+            v_icon, v_txt = "🔥", "偏进攻（成长/弹性领跑）"
+        elif diff <= -0.50:
+            v_icon, v_txt = "🛡️", "偏防守（红利/避险抗跌）"
+        else:
+            v_icon, v_txt = "⚖️", "攻守均衡（震荡分化）"
+        bark_line = f"[攻防·{mode_txt}] {v_icon} {v_txt}（进攻{atk_val:+.2f}% vs 防守{dfn_val:+.2f}%）"
     else:
-        verdict = "攻守均衡（震荡分化）"
-        verdict_color = "#475569"
-        verdict_bg = "#f1f5f9"
-        verdict_icon = "⚖️"
-        verdict_hint = "进攻与防守拉开差距不大，市场处于存量轮动或观望。"
+        v_icon, v_txt, bark_line = "⚖️", "样本不足", ""
 
-    def flow_line(s: dict) -> str:
-        if s["net_flow"] is None:
-            return "份额净申赎：待更新"
-        c = "#d93025" if s["net_flow"] > 0 else ("#188038" if s["net_flow"] < 0 else "#475569")
-        return f'最新份额估算：<strong style="color:{c};">{format_yi_signed(s["net_flow"])}</strong>'
-
-    def pct_span(v) -> str:
-        if v is None:
-            return "--"
-        c = "#d93025" if v > 0 else ("#188038" if v < 0 else "#334155")
-        return f'<strong style="color:{c};">{v:+.2f}%</strong>'
-
-    def leader_line(s: dict) -> str:
-        if not s["leader"] or s["leader"]["pct"] is None:
-            return ""
-        return f'领跑：{html_lib.escape(s["leader"]["name"])} ({s["leader"]["pct"]:+.2f}%)'
-
-    mini_pills = []
-    for label, st in (("⚖️ 核心宽基", core), ("🌏 跨境观察", cross)):
-        if st["count"] > 0:
-            fl = f" | 份额 {format_yi_signed(st['net_flow'])}" if st["net_flow"] is not None else ""
-            mini_pills.append(
-                f'<div class="mini-pill">{label}（{st["count"]}只）：均涨 {pct_span(st["avg_pct"])} · 成交 {st["turnover"]/1e8:.1f}亿{fl}</div>'
-            )
-    pills_html = f'<div class="mini-strip">{"".join(mini_pills)}</div>' if mini_pills else ""
+    wt_disabled = "" if can_weighted else ' disabled title="暂无估算份额规模数据"'
 
     panel_html = f"""
-    <div class="camp-card">
+    <div class="camp-card" id="camp-card">
         <div class="camp-head">
             <div class="camp-title">🧭 一屏看懂：今天资金在「进攻」还是「防守」？</div>
-            <div class="verdict-badge" style="color:{verdict_color};background:{verdict_bg};">{verdict_icon} {verdict}</div>
+            <div class="camp-head-right">
+                <div class="mode-toggle" role="group" aria-label="涨跌权重口径">
+                    <button type="button" class="mode-btn" data-mode="weighted" onclick="setWeightMode('weighted')"{wt_disabled}>规模加权</button>
+                    <button type="button" class="mode-btn" data-mode="equal" onclick="setWeightMode('equal')">等权</button>
+                </div>
+                <div class="verdict-badge" id="camp-verdict">{v_icon} {v_txt}</div>
+            </div>
         </div>
-        <div class="camp-sub">{verdict_hint}（攻防均涨差值：<strong>{diff:+.2f}%</strong>）</div>
+        <div class="camp-sub" id="camp-sub">正在计算攻防口径...</div>
         <div class="balance-labels">
-            <span style="color:#dc2626;">🔥 进攻均涨 {atk["avg_pct"]:+.2f}%</span>
-            <span style="color:#2563eb;">防守均涨 {dfn["avg_pct"]:+.2f}% 🛡️</span>
+            <span style="color:#dc2626;" id="bal-atk-label">🔥 进攻 --</span>
+            <span style="color:#2563eb;" id="bal-dfn-label">防守 -- 🛡️</span>
         </div>
         <div class="balance-bar">
-            <div class="bar-atk" style="width:{atk_width:.1f}%;"></div>
-            <div class="bar-dfn" style="width:{dfn_width:.1f}%;"></div>
+            <div class="bar-atk" id="bar-atk" style="width:50%;"></div>
+            <div class="bar-dfn" id="bar-dfn" style="width:50%;"></div>
         </div>
         <div class="camp-grid">
-            <div class="camp-box atk-box">
-                <div class="cb-head">🔥 进攻阵营 <small>({atk["count"]}只)</small></div>
-                <div class="cb-main">均涨跌 {pct_span(atk["avg_pct"])} · 成交 <strong>{atk["turnover"]/1e8:.1f}亿</strong></div>
-                <div class="cb-meta">{flow_line(atk)}</div>
-                <div class="cb-meta">{leader_line(atk)}</div>
-            </div>
-            <div class="camp-box dfn-box">
-                <div class="cb-head">🛡️ 防守阵营 <small>({dfn["count"]}只)</small></div>
-                <div class="cb-main">均涨跌 {pct_span(dfn["avg_pct"])} · 成交 <strong>{dfn["turnover"]/1e8:.1f}亿</strong></div>
-                <div class="cb-meta">{flow_line(dfn)}</div>
-                <div class="cb-meta">{leader_line(dfn)}</div>
-            </div>
+            <div class="camp-box atk-box" id="box-attack"></div>
+            <div class="camp-box dfn-box" id="box-defense"></div>
         </div>
-        {pills_html}
+        <div class="mini-strip" id="mini-strip"></div>
     </div>"""
 
-    bark_line = f"[攻防] {verdict_icon} {verdict}（进攻{atk['avg_pct']:+.2f}% vs 防守{dfn['avg_pct']:+.2f}%）"
-    return panel_html, bark_line
+    return panel_html, camp_json, bark_line
 
 
-def build_flow_rank_html(rows_data: list, history: dict) -> str:
+def build_flow_rank_html(rows_data: list, history: dict, exch_pair_stale: dict) -> str:
     """构建「盘后真实净申赎 Top 3 / 净赎回 Top 3」模块"""
     with_flow = [x for x in rows_data if x["net_flow"] is not None]
     if not with_flow:
         sse_st = history.get("meta", {}).get("sse_status", "unknown")
         szse_st = history.get("meta", {}).get("szse_status", "unknown")
-        if sse_st == "init" or szse_st == "init":
+        if sse_st == "stale" or szse_st == "stale":
+            msg = "检测到官方份额快照 ≥70% 标的与前日完全相同（触发未日更自检），暂不展示失真的净申赎排名，将在下次定时同步自动重试。"
+        elif sse_st == "init" or szse_st == "init":
             msg = "已成功完成首日份额建档！交易所将在下一个交易日盘后公布新份额，届时会自动显示真实的净申购 / 净赎回金额。"
         else:
             msg = "暂未拉取到可对比的连续两天官方份额数据（可能交易所盘后尚未更新，或海外网络临时超时），将在 21:00 与次日 08:40 定时自动重试。"
@@ -760,24 +1006,35 @@ def build_flow_rank_html(rows_data: list, history: dict) -> str:
             )
         return "".join(out)
 
-    # 统计对比日期范围说明
     sse_dates = sorted(history.get("sse", {}).keys())
     szse_dates = sorted(history.get("szse", {}).keys())
     parts = []
     if len(sse_dates) >= 2:
-        parts.append(f"上交所 {sse_dates[-1]} 较 {sse_dates[-2]}")
+        st = "（已标未日更）" if exch_pair_stale.get("sse", {}).get("pair_stale") else ""
+        parts.append(f"上交所 {sse_dates[-1]} 较 {sse_dates[-2]}{st}")
     elif len(sse_dates) == 1:
         parts.append(f"上交所 {sse_dates[-1]}（首日建档）")
+    else:
+        parts.append("上交所暂缺")
+
     if len(szse_dates) >= 2:
-        parts.append(f"深交所 {szse_dates[-1]} 较 {szse_dates[-2]}")
+        st = "（已标未日更）" if exch_pair_stale.get("szse", {}).get("pair_stale") else ""
+        parts.append(f"深交所 {szse_dates[-1]} 较 {szse_dates[-2]}{st}")
     elif len(szse_dates) == 1:
         parts.append(f"深交所 {szse_dates[-1]}（首日建档）")
+    else:
+        parts.append("深交所暂缺")
+
     date_desc = "；".join(parts)
+    cov_missing = [x["code"] for x in rows_data if x["net_flow"] is None]
+    cov_stale = [x["code"] for x in rows_data if x["share_status"] == "stale"]
+    miss_txt = _fmt_missing_codes(cov_missing, cov_stale)
+    cov_note = f"（参与排名 {len(with_flow)}/{len(rows_data)} 只{('，' + miss_txt) if miss_txt else ''}）"
 
     return f"""
     <div class="flow-card">
         <div class="flow-title">🏦 盘后真实份额动向（按估算净申赎金额排序）</div>
-        <div class="flow-sub">官方披露对比：{date_desc}（金额为「份额增减 × 参考价」估算，红色=净申购流入，绿色=净赎回撤离）</div>
+        <div class="flow-sub">官方披露对比：{date_desc} {cov_note}<br>金额为「份额增减 × 参考价」估算，红色=净申购流入，绿色=净赎回撤离。</div>
         <div class="flow-grid">
             <div class="flow-col">
                 <div class="fc-head" style="color:#d93025;">🔥 真实净申购 Top 3</div>
@@ -841,14 +1098,22 @@ HTML_TEMPLATE = """<!DOCTYPE html>
     <style>
         * { box-sizing: border-box; }
         body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: #f3f5f9; color: #1e293b; margin: 0; padding: 12px; line-height: 1.5; }
-        .container { max-width: 900px; margin: 0 auto; background: #fff; border-radius: 14px; padding: 16px; box-shadow: 0 2px 12px rgba(15,23,42,0.06); }
+        .container { max-width: 920px; margin: 0 auto; background: #fff; border-radius: 14px; padding: 16px; box-shadow: 0 2px 12px rgba(15,23,42,0.06); }
         h2 { margin: 0 0 4px 0; font-size: 20px; }
-        .meta { color: #64748b; font-size: 12.5px; margin-bottom: 14px; }
+        .meta { color: #64748b; font-size: 12.5px; margin-bottom: 10px; }
+
+        /* 日期错位与未日更提醒条 */
+        .mismatch-bar { background: #fffbeb; border-left: 4px solid #f59e0b; border-radius: 8px; padding: 8px 12px; margin-bottom: 12px; font-size: 12.5px; color: #92400e; line-height: 1.5; }
 
         /* 攻防卡片 */
         .camp-card { border: 1px solid #e2e8f0; border-radius: 12px; padding: 14px; margin-bottom: 14px; background: #fafcff; }
         .camp-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; }
+        .camp-head-right { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
         .camp-title { font-weight: 700; font-size: 15px; }
+        .mode-toggle { display: inline-flex; background: #e2e8f0; border-radius: 999px; padding: 2px; gap: 2px; }
+        .mode-btn { border: none; background: transparent; color: #475569; font-size: 11.5px; padding: 3px 9px; border-radius: 999px; cursor: pointer; font-weight: 600; }
+        .mode-btn.active { background: #fff; color: #0f172a; box-shadow: 0 1px 2px rgba(15,23,42,0.12); }
+        .mode-btn:disabled { opacity: 0.45; cursor: not-allowed; }
         .verdict-badge { padding: 3px 10px; border-radius: 999px; font-size: 12.5px; font-weight: 700; }
         .camp-sub { font-size: 12.5px; color: #475569; margin: 6px 0 10px 0; }
         .balance-labels { display: flex; justify-content: space-between; font-size: 12px; font-weight: 600; margin-bottom: 4px; }
@@ -863,13 +1128,14 @@ HTML_TEMPLATE = """<!DOCTYPE html>
         .cb-head small { font-weight: 400; color: #64748b; }
         .cb-main { margin-bottom: 3px; }
         .cb-meta { color: #475569; font-size: 12px; margin-top: 2px; }
+        .cb-warn { color: #b45309; font-size: 11.5px; }
         .mini-strip { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
         .mini-pill { background: #fff; border: 1px solid #e2e8f0; border-radius: 8px; padding: 5px 10px; font-size: 12px; color: #334155; }
 
         /* 盘后真实份额动向卡片 */
         .flow-card { border: 1px solid #e2e8f0; border-radius: 12px; padding: 14px; margin-bottom: 14px; background: #fff; }
         .flow-title { font-weight: 700; font-size: 14.5px; }
-        .flow-sub { font-size: 12px; color: #64748b; margin: 4px 0 10px 0; }
+        .flow-sub { font-size: 12px; color: #64748b; margin: 4px 0 10px 0; line-height: 1.45; }
         .flow-empty { font-size: 12.5px; color: #64748b; margin-top: 6px; background: #f8fafc; padding: 10px; border-radius: 8px; }
         .flow-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
         .fc-head { font-size: 12.5px; font-weight: 700; margin-bottom: 6px; }
@@ -877,18 +1143,23 @@ HTML_TEMPLATE = """<!DOCTYPE html>
         .flow-item:last-child { border-bottom: none; }
         .flow-none { font-size: 12px; color: #94a3b8; }
 
-        /* 概览与筛选 */
+        /* 概览、筛选与排序 */
         .summary { background: #f0f6ff; border-left: 4px solid #2563eb; border-radius: 8px; padding: 9px 12px; margin-bottom: 12px; font-size: 13px; color: #1e293b; }
         .summary p { margin: 3px 0; }
-        .filter-bar { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
-        .filter-btn { border: 1px solid #cbd5e1; background: #fff; color: #334155; border-radius: 999px; padding: 4px 12px; font-size: 12px; cursor: pointer; }
+        .controls-wrap { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 10px; }
+        .filter-bar, .sort-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+        .ctrl-label { font-size: 11.5px; color: #64748b; margin-right: 2px; }
+        .filter-btn, .sort-btn { border: 1px solid #cbd5e1; background: #fff; color: #334155; border-radius: 999px; padding: 4px 11px; font-size: 12px; cursor: pointer; }
         .filter-btn.active { background: #1e293b; color: #fff; border-color: #1e293b; }
+        .sort-btn.active { background: #eff6ff; color: #1d4ed8; border-color: #60a5fa; font-weight: 600; }
 
         /* 表格 */
         .table-wrap { overflow-x: auto; }
-        table { width: 100%; border-collapse: collapse; font-size: 13.5px; min-width: 540px; }
+        table { width: 100%; border-collapse: collapse; font-size: 13.5px; min-width: 560px; }
         th, td { padding: 10px 6px; text-align: left; border-bottom: 1px solid #eef2f6; vertical-align: top; }
         th { color: #64748b; font-weight: 600; font-size: 12px; white-space: nowrap; }
+        .fn-ref { font-size: 10.5px; color: #2563eb; text-decoration: none; margin-left: 2px; }
+        tfoot td { background: #f8fafc; border-top: 2px solid #cbd5e1; border-bottom: none; font-weight: 600; font-size: 12.5px; color: #1e293b; }
         .code { color: #94a3b8; font-size: 11.5px; }
         .camp-chip { display: inline-block; padding: 1px 5px; border-radius: 4px; font-size: 10.5px; font-weight: 600; margin-left: 4px; vertical-align: middle; }
         .hint { color: #64748b; font-size: 11.5px; margin-top: 3px; line-height: 1.35; }
@@ -897,15 +1168,16 @@ HTML_TEMPLATE = """<!DOCTYPE html>
         .cold { background: #16a34a; }
         .warn { background: #d97706; }
         .buy { background: #0891b2; }
+        .stale-text { color: #b45309; font-size: 12px; font-weight: 600; }
 
-        /* 指南 */
+        /* 指南与脚注 */
         .guide { margin-top: 16px; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 10px; padding: 10px 14px; font-size: 12.5px; color: #475569; }
         .guide summary { cursor: pointer; font-weight: 700; color: #1e293b; outline: none; }
         .guide ul { margin: 8px 0 4px 0; padding-left: 18px; }
         .guide li { margin: 6px 0; }
         .note { margin-top: 8px; padding-top: 8px; border-top: 1px dashed #cbd5e1; color: #64748b; font-size: 12px; }
 
-        @media (max-width: 600px) {
+        @media (max-width: 640px) {
             .camp-grid, .flow-grid { grid-template-columns: 1fr; }
         }
     </style>
@@ -913,46 +1185,302 @@ HTML_TEMPLATE = """<!DOCTYPE html>
 <body>
     <div class="container">
         <h2>📊 场内 ETF 实时流向与攻防看板</h2>
-        <div class="meta">最后更新：__UPDATE_TIME__ | 行情源：__SOURCE_LABEL____SHARE_DATE_NOTE__</div>
+        <div class="meta">最后更新：__UPDATE_TIME__ | 行情日期：__QUOTE_DATE__ | 行情源：__SOURCE_LABEL____SHARE_DATE_NOTE__</div>
+        __MISMATCH_BAR_HTML__
         __CAMP_PANEL_HTML__
         __FLOW_RANK_HTML__
         <div class="summary">__SUMMARY_HTML__</div>
-        __FILTER_BAR_HTML__
+        <div class="controls-wrap">
+            __FILTER_BAR_HTML__
+            __SORT_BAR_HTML__
+        </div>
         <div class="table-wrap">
-            <table>
+            <table id="etf-table" data-has-iopv="__HAS_IOPV_FLAG__">
                 <thead>__THEAD_HTML__</thead>
-                <tbody>__ROWS_HTML__</tbody>
+                <tbody id="etf-tbody">__ROWS_HTML__</tbody>
+                <tfoot id="etf-tfoot"></tfoot>
             </table>
         </div>
         <details class="guide" open>
-            <summary>💡 看不懂指标？30 秒大白话速览（点击可收起）</summary>
+            <summary>💡 口径脚注与 30 秒大白话速览（点击可收起）</summary>
             <ul>
-                <li><strong>进攻 vs 防守</strong>：比较进攻阵营（创业板、科创50、半导体、证券、中证1000）与防守阵营（红利、低波、银行、黄金）的<strong>平均涨跌幅差值</strong>。进攻明显跑赢说明风险偏好偏高；防守更抗跌说明资金偏好避险求稳。</li>
-                <li><strong>盘后真实份额增减 / 估算净申赎</strong>：来自上交所/深交所盘后官方披露的真实基金份额变化，再乘以参考价估算出资金净流入/流出金额。<strong>这才是区分“盘中假热闹”和“大资金真申购”的关键</strong>（盘中期间展示的是上一统计日的披露结果，注意核对列内小字日期）。</li>
-                <li><strong>警惕假热闹 / 越跌越买</strong>（统计日与当前行情日一致时自动标注）：大涨但份额减少 = 警惕有人逢高赎回；下跌但份额大增 = 有资金逆势低位承接。</li>
-                <li><strong>IOPV 与实时溢价率</strong>：IOPV 是盘中参考“实际值”，<strong>红色 + 号（溢价）</strong>表示买价贵了（跨境 ETF 尤其要当心高溢价），<strong>绿色 - 号（折价）</strong>表示卖价便宜了。</li>
+                <li id="fn-1"><strong>① 溢价率 / IOPV</strong>：IOPV 是盘中参考“实际值”，<strong>红色 + 号（溢价）</strong>表示买价贵于参考值（跨境 ETF 尤其要当心高溢价），<strong>绿色 - 号（折价）</strong>表示卖价便宜了。</li>
+                <li id="fn-2"><strong>② 盘后份额变动 & 未日更自检</strong>：来自上交所 / 深交所官方披露的基金总份额变化，乘以参考价估算出净申赎金额。若某交易所 ≥5 只共同标的中超过 <strong>__STALE_PCT__%</strong> 份额连续两日完全相同，系统会标记为<strong>「未日更」</strong>并从合计中剔除，避免把数据源滞后误看成 +0。</li>
+                <li><strong>攻防（规模加权 vs 等权）</strong>：对比进攻阵营（创业板、科创50、半导体、证券、中证1000）与防守阵营（红利、低波、银行、黄金）的涨跌幅差值。<strong>规模加权</strong>按「最新总份额 × 参考价」估算体量加权（减少小盘拉偏），<strong>等权</strong>每只权重相同。</li>
+                <li><strong>警惕假热闹 / 越跌越买</strong>：仅在官方份额日期与当前行情日期完全一致（且未触发未日更自检）时自动标注，防止错配日期误判。</li>
                 <li><strong>放量预警门槛</strong>：成交额 ≥ <strong>__MIN_T_LABEL__</strong> 且溢价 ≥ <strong>+__PREM_TH__%</strong> / 折价 ≤ <strong>__DISC_TH__%</strong>（无 IOPV 时按涨跌 <strong>±__PCT_TH__%</strong>）。</li>
             </ul>
             <div class="note">
-                提示：所有盘中指标反映场内买卖情绪，真实份额变动以交易所盘后/次日开盘前披露为准。本页面仅作个人行情观察参考，不构成任何投资建议。
+                提示：所有盘中指标反映场内买卖情绪，真实份额变动以交易所盘后 / 次日开盘前披露为准。本页面仅作个人行情观察参考，不构成任何投资建议。
             </div>
         </details>
     </div>
+    <script id="camp-data" type="application/json">__CAMP_DATA_JSON__</script>
     <script>
+        var CAMP_DATA = JSON.parse(document.getElementById('camp-data').textContent || '{}');
+        var currentSortKey = 'default';
+        var currentSortDir = 'asc';
+
+        function fmtPct(v) {
+            if (v === null || v === undefined || isNaN(v)) return '--';
+            return (v > 0 ? '+' : '') + v.toFixed(2) + '%';
+        }
+        function pctColor(v) {
+            if (v === null || v === undefined || isNaN(v)) return '#64748b';
+            return v > 0 ? '#d93025' : (v < 0 ? '#188038' : '#334155');
+        }
+        function pctStrong(v) {
+            if (v === null || v === undefined || isNaN(v)) return '<span style="color:#94a3b8;">--</span>';
+            return '<strong style="color:' + pctColor(v) + ';">' + fmtPct(v) + '</strong>';
+        }
+        function fmtYiSigned(v) {
+            if (v === null || v === undefined || isNaN(v)) return '待更新';
+            var abs = Math.abs(v);
+            var sign = v > 0 ? '+' : (v < 0 ? '-' : '+');
+            if (abs >= 1e8) return sign + (abs / 1e8).toFixed(2) + '亿';
+            if (abs >= 1e4) return sign + (abs / 1e4).toFixed(0) + '万';
+            return sign + abs.toFixed(0) + '元';
+        }
+        function escapeHtml(s) {
+            return String(s || '').replace(/[&<>"']/g, function(ch) {
+                return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch];
+            });
+        }
+
+        function setWeightMode(mode) {
+            if (!CAMP_DATA || !CAMP_DATA.enabled) return;
+            if (mode === 'weighted' && !CAMP_DATA.canWeighted) mode = 'equal';
+
+            document.querySelectorAll('.mode-btn').forEach(function(b) {
+                b.classList.toggle('active', b.getAttribute('data-mode') === mode);
+            });
+
+            var atk = CAMP_DATA.attack;
+            var dfn = CAMP_DATA.defense;
+            var core = CAMP_DATA.core;
+            var cross = CAMP_DATA.cross;
+            var atkVal = (mode === 'weighted') ? atk.wtAvg : atk.eqAvg;
+            var dfnVal = (mode === 'weighted') ? dfn.wtAvg : dfn.eqAvg;
+            var modeLabel = (mode === 'weighted') ? '规模加权' : '等权';
+            var altLabel = (mode === 'weighted') ? '等权' : '规模加权';
+
+            var verdictEl = document.getElementById('camp-verdict');
+            var subEl = document.getElementById('camp-sub');
+            var barAtk = document.getElementById('bar-atk');
+            var barDfn = document.getElementById('bar-dfn');
+            var lblAtk = document.getElementById('bal-atk-label');
+            var lblDfn = document.getElementById('bal-dfn-label');
+
+            if (atkVal !== null && dfnVal !== null) {
+                var diff = atkVal - dfnVal;
+                var atkWidth = Math.max(15, Math.min(85, 50 + (diff / 2.5) * 35));
+                var dfnWidth = 100 - atkWidth;
+                barAtk.style.width = atkWidth.toFixed(1) + '%';
+                barDfn.style.width = dfnWidth.toFixed(1) + '%';
+                lblAtk.textContent = '🔥 进攻' + modeLabel + ' ' + fmtPct(atkVal);
+                lblDfn.textContent = '防守' + modeLabel + ' ' + fmtPct(dfnVal) + ' 🛡️';
+
+                var vText, vColor, vBg, vHint;
+                if (diff >= 0.50) {
+                    vText = '🔥 偏进攻（成长/弹性领跑）'; vColor = '#dc2626'; vBg = '#fef2f2';
+                    vHint = '今天资金更愿意博高弹性方向，风险偏好偏高。';
+                } else if (diff <= -0.50) {
+                    vText = '🛡️ 偏防守（红利/避险抗跌）'; vColor = '#2563eb'; vBg = '#eff6ff';
+                    vHint = '今天资金偏好稳健与避险，注意追高弹性板块的风险。';
+                } else {
+                    vText = '⚖️ 攻守均衡（震荡分化）'; vColor = '#475569'; vBg = '#f1f5f9';
+                    vHint = '进攻与防守拉开差距不大，市场处于存量轮动或观望。';
+                }
+                verdictEl.textContent = vText;
+                verdictEl.style.color = vColor;
+                verdictEl.style.background = vBg;
+                subEl.innerHTML = vHint + '（<strong>' + modeLabel + '</strong>均涨差值：<strong>' + fmtPct(diff) + '</strong>）';
+            } else {
+                barAtk.style.width = '50%';
+                barDfn.style.width = '50%';
+                verdictEl.textContent = '⚖️ 样本不足';
+                subEl.textContent = '当前口径下缺少有效涨跌样本。';
+            }
+
+            function renderBox(elId, title, s) {
+                var mainVal = (mode === 'weighted') ? s.wtAvg : s.eqAvg;
+                var altVal = (mode === 'weighted') ? s.eqAvg : s.wtAvg;
+                var covTxt = (mode === 'weighted')
+                    ? ('份额加权覆盖 ' + s.wtCov + '/' + s.count + ' 只' + (s.wtMissing ? '，' + escapeHtml(s.wtMissing) : ''))
+                    : ('涨跌覆盖 ' + s.eqCov + '/' + s.count + ' 只');
+                var flowHtml = '';
+                if (s.netFlow !== null) {
+                    var fc = s.netFlow > 0 ? '#d93025' : (s.netFlow < 0 ? '#188038' : '#475569');
+                    flowHtml = '最新份额估算：<strong style="color:' + fc + ';">' + fmtYiSigned(s.netFlow) + '</strong>' +
+                        ' <small class="cb-warn">(' + s.flowCov + '/' + s.count + ' 只' + (s.flowMissing ? '，' + escapeHtml(s.flowMissing) : '') + ')</small>';
+                } else {
+                    flowHtml = '最新份额估算：<strong>待更新</strong> <small class="cb-warn">(0/' + s.count + ' 只' + (s.flowMissing ? '，' + escapeHtml(s.flowMissing) : '') + ')</small>';
+                }
+                var leaderHtml = s.leaderName ? ('领跑：' + escapeHtml(s.leaderName) + ' (' + fmtPct(s.leaderPct) + ')') : '';
+                var altHtml = (altVal !== null) ? (' · ' + altLabel + ' ' + fmtPct(altVal)) : '';
+                document.getElementById(elId).innerHTML =
+                    '<div class="cb-head">' + title + ' <small>(' + s.count + '只)</small></div>' +
+                    '<div class="cb-main">' + modeLabel + ' ' + pctStrong(mainVal) + '<small style="color:#64748b;">' + altHtml + '</small> · 成交 <strong>' + (s.turnover / 1e8).toFixed(1) + '亿</strong></div>' +
+                    '<div class="cb-meta">' + flowHtml + '</div>' +
+                    '<div class="cb-meta">' + covTxt + (leaderHtml ? ' · ' + leaderHtml : '') + '</div>';
+            }
+
+            renderBox('box-attack', '🔥 进攻阵营', atk);
+            renderBox('box-defense', '🛡️ 防守阵营', dfn);
+
+            var pills = [];
+            [['⚖️ 核心宽基', core], ['🌏 跨境观察', cross]].forEach(function(pair) {
+                var lb = pair[0], st = pair[1];
+                if (!st || st.count === 0) return;
+                var mv = (mode === 'weighted' && st.wtAvg !== null) ? st.wtAvg : st.eqAvg;
+                var fl = st.netFlow !== null
+                    ? (' | 份额 ' + fmtYiSigned(st.netFlow) + ' (' + st.flowCov + '/' + st.count + '只)')
+                    : (' | 份额待更新 (0/' + st.count + '只)');
+                pills.push('<div class="mini-pill">' + lb + '（' + st.count + '只）：' + modeLabel + ' ' + pctStrong(mv) + ' · 成交 ' + (st.turnover / 1e8).toFixed(1) + '亿' + fl + '</div>');
+            });
+            document.getElementById('mini-strip').innerHTML = pills.join('');
+        }
+
+        function updateFooterTotals() {
+            var table = document.getElementById('etf-table');
+            var hasIopv = table.getAttribute('data-has-iopv') === '1';
+            var rows = Array.from(document.querySelectorAll('#etf-tbody tr')).filter(function(tr) {
+                return tr.style.display !== 'none';
+            });
+            var tfoot = document.getElementById('etf-tfoot');
+            if (rows.length === 0) {
+                tfoot.innerHTML = '<tr><td colspan="5">当前筛选条件下无数据</td></tr>';
+                return;
+            }
+
+            var pctSum = 0, pctCnt = 0;
+            var wtNum = 0, wtDen = 0, wtCnt = 0;
+            var ampSum = 0, ampCnt = 0;
+            var turnSum = 0;
+            var flowSum = 0, flowCnt = 0, staleCnt = 0;
+
+            rows.forEach(function(tr) {
+                var d = tr.dataset;
+                var pct = d.pct !== '' ? parseFloat(d.pct) : NaN;
+                var aum = d.aum !== '' ? parseFloat(d.aum) : NaN;
+                var amp = d.amp !== '' ? parseFloat(d.amp) : NaN;
+                var turn = d.turnover !== '' ? parseFloat(d.turnover) : 0;
+                if (!isNaN(pct)) { pctSum += pct; pctCnt++; }
+                if (!isNaN(pct) && !isNaN(aum) && aum > 0) { wtNum += pct * aum; wtDen += aum; wtCnt++; }
+                if (!isNaN(amp)) { ampSum += amp; ampCnt++; }
+                if (!isNaN(turn)) { turnSum += turn; }
+                if (d.flowValid === '1' && d.flow !== '') {
+                    var fv = parseFloat(d.flow);
+                    if (!isNaN(fv)) { flowSum += fv; flowCnt++; }
+                }
+                if (d.flowStale === '1') staleCnt++;
+            });
+
+            var eqAvg = pctCnt > 0 ? (pctSum / pctCnt) : null;
+            var wtAvg = wtDen > 0 ? (wtNum / wtDen) : null;
+            var pctCell = '等权 ' + pctStrong(eqAvg) +
+                (wtAvg !== null ? '<br><small style="font-weight:normal;color:#64748b;">加权 ' + fmtPct(wtAvg) + ' (' + wtCnt + '/' + rows.length + ')</small>' : '');
+
+            var flowCell;
+            if (flowCnt > 0) {
+                var fc = flowSum > 0 ? '#d93025' : (flowSum < 0 ? '#188038' : '#475569');
+                var extra = staleCnt > 0 ? (' · ' + staleCnt + '只未日更') : '';
+                flowCell = '<span style="color:' + fc + ';">约 ' + fmtYiSigned(flowSum) + '</span>' +
+                    '<br><small style="font-weight:normal;color:#64748b;">' + flowCnt + '/' + rows.length + ' 只' + extra + '</small>';
+            } else {
+                flowCell = '<span style="color:#94a3b8;">' + (staleCnt > 0 ? '未日更' : '待更新') + '</span>' +
+                    '<br><small style="font-weight:normal;color:#64748b;">0/' + rows.length + ' 只</small>';
+            }
+
+            if (hasIopv) {
+                tfoot.innerHTML =
+                    '<tr>' +
+                    '<td>合计 / 汇总（' + rows.length + ' 只）<br><small style="font-weight:normal;color:#64748b;">随上方阵营筛选实时重算</small></td>' +
+                    '<td style="color:#94a3b8;">--<br><small style="font-weight:normal;">不汇总</small></td>' +
+                    '<td style="white-space:nowrap;">' + pctCell + '</td>' +
+                    '<td style="white-space:nowrap;">' + (turnSum / 1e8).toFixed(2) + '亿</td>' +
+                    '<td style="white-space:nowrap;">' + flowCell + '</td>' +
+                    '</tr>';
+            } else {
+                var ampText = ampCnt > 0 ? (ampSum / ampCnt).toFixed(2) + '%' : '--';
+                tfoot.innerHTML =
+                    '<tr>' +
+                    '<td>合计 / 汇总（' + rows.length + ' 只）<br><small style="font-weight:normal;color:#64748b;">随上方阵营筛选实时重算</small></td>' +
+                    '<td style="white-space:nowrap;">' + pctCell + '</td>' +
+                    '<td style="white-space:nowrap;">均 ' + ampText + '</td>' +
+                    '<td style="white-space:nowrap;">' + (turnSum / 1e8).toFixed(2) + '亿</td>' +
+                    '<td style="white-space:nowrap;">' + flowCell + '</td>' +
+                    '</tr>';
+            }
+        }
+
         function filterCamp(camp, btn) {
             document.querySelectorAll('.filter-btn').forEach(function(b) { b.classList.remove('active'); });
             btn.classList.add('active');
-            document.querySelectorAll('tbody tr').forEach(function(tr) {
+            document.querySelectorAll('#etf-tbody tr').forEach(function(tr) {
                 tr.style.display = (camp === 'all' || tr.getAttribute('data-camp') === camp) ? '' : 'none';
             });
+            updateFooterTotals();
         }
+
+        function sortTable(key, btn) {
+            if (key === currentSortKey && key !== 'default') {
+                currentSortDir = (currentSortDir === 'desc') ? 'asc' : 'desc';
+            } else {
+                currentSortKey = key;
+                currentSortDir = (key === 'default') ? 'asc' : 'desc';
+            }
+
+            var tbody = document.getElementById('etf-tbody');
+            var rows = Array.from(tbody.querySelectorAll('tr'));
+            rows.sort(function(a, b) {
+                if (key === 'default') {
+                    return parseInt(a.dataset.default || '0', 10) - parseInt(b.dataset.default || '0', 10);
+                }
+                var rawA = a.dataset[key];
+                var rawB = b.dataset[key];
+                var numA = (rawA !== '' && rawA !== undefined) ? parseFloat(rawA) : NaN;
+                var numB = (rawB !== '' && rawB !== undefined) ? parseFloat(rawB) : NaN;
+                var missA = isNaN(numA);
+                var missB = isNaN(numB);
+                if (missA && missB) return parseInt(a.dataset.default || '0', 10) - parseInt(b.dataset.default || '0', 10);
+                if (missA) return 1;
+                if (missB) return -1;
+                return currentSortDir === 'desc' ? (numB - numA) : (numA - numB);
+            });
+            rows.forEach(function(tr) { tbody.appendChild(tr); });
+
+            document.querySelectorAll('.sort-btn').forEach(function(b) {
+                var base = b.getAttribute('data-label');
+                var isAct = b === btn;
+                b.classList.toggle('active', isAct);
+                if (isAct && key !== 'default') {
+                    b.textContent = base + (currentSortDir === 'desc' ? ' ↓' : ' ↑');
+                } else {
+                    b.textContent = base;
+                }
+            });
+        }
+
+        if (CAMP_DATA && CAMP_DATA.enabled) {
+            setWeightMode(CAMP_DATA.defaultMode || 'equal');
+        }
+        updateFooterTotals();
     </script>
 </body>
 </html>"""
 
 
-def generate_html(df: pd.DataFrame, update_time: str, today_date: str, source: str, has_iopv: bool, history: dict) -> tuple[str, list]:
-    """生成完整网页看板，同时返回给 Bark 复盘用的攻防摘要与行数据"""
+def generate_html(
+    df: pd.DataFrame,
+    update_time: str,
+    quote_date: str,
+    source: str,
+    has_iopv: bool,
+    history: dict,
+    exch_pair_stale: dict,
+) -> tuple[str, list]:
+    """生成第一优先级升级后的完整网页看板"""
     min_t_label = format_amount(MIN_TURNOVER)
     sort_col = "实时溢价率" if has_iopv else "涨跌幅"
     df_sorted = df.sort_values(by=sort_col, ascending=False, na_position="last")
@@ -962,7 +1490,7 @@ def generate_html(df: pd.DataFrame, update_time: str, today_date: str, source: s
     alert_names = []
     camp_counts = {k: 0 for k in CAMP_ORDER}
 
-    for _, r in df_sorted.iterrows():
+    for idx, (_, r) in enumerate(df_sorted.iterrows()):
         code_str = str(r["代码"]).strip()
         raw_name = str(r["名称"])
         safe_name = html_lib.escape(raw_name)
@@ -977,13 +1505,14 @@ def generate_html(df: pd.DataFrame, update_time: str, today_date: str, source: s
         ref_price = price if (price and price > 0) else (prev_close if (prev_close and prev_close > 0) else 0.0)
         turnover = float(r["成交额"]) if pd.notna(r["成交额"]) else 0.0
         turnover_yi = turnover / 1e8
+        amp_val = float(r["日内振幅"]) if pd.notna(r["日内振幅"]) else None
 
         iopv = r["IOPV实时估值"]
         prem = r["实时溢价率"]
         has_row_iopv = bool(has_iopv and pd.notna(iopv) and iopv > 0 and pd.notna(prem))
 
-        share_info = get_etf_share_info(code_str, ref_price, history)
-        share_same_day = bool(share_info["status"] == "ok" and share_info["curr_date"] == today_date)
+        share_info = get_etf_share_info(code_str, ref_price, history, exch_pair_stale)
+        share_same_day = bool(share_info["status"] == "ok" and share_info["curr_date"] == quote_date)
 
         badge, hint_text = build_plain_hint(
             has_row_iopv=has_row_iopv,
@@ -1009,6 +1538,8 @@ def generate_html(df: pd.DataFrame, update_time: str, today_date: str, source: s
             "pct": pct,
             "price": price,
             "turnover": turnover,
+            "est_aum": share_info.get("est_aum"),
+            "share_status": share_info["status"],
             "curr_date": share_info.get("curr_date", ""),
             "prev_date": share_info.get("prev_date", ""),
             "delta_shares": share_info.get("delta_shares"),
@@ -1026,16 +1557,32 @@ def generate_html(df: pd.DataFrame, update_time: str, today_date: str, source: s
                 f'<td style="color:{sc};font-weight:600;white-space:nowrap;">{nf_text}'
                 f'<br><small style="font-weight:normal;color:#64748b;">{format_shares_signed(ds)} · {sub_date}</small></td>'
             )
+        elif share_info["status"] == "stale":
+            sub_date = share_info["curr_date"][5:] if share_info["curr_date"] else ""
+            share_td = f'<td class="stale-text" style="white-space:nowrap;">未日更<br><small style="font-weight:normal;color:#94a3b8;">{sub_date} 同前日</small></td>'
         elif share_info["status"] == "init":
-            share_td = f'<td style="color:#94a3b8;font-size:12px;">首日建档<br><small>{share_info["curr_date"][5:]}</small></td>'
+            share_td = f'<td style="color:#94a3b8;font-size:12px;white-space:nowrap;">首日建档<br><small>{share_info["curr_date"][5:]}</small></td>'
         else:
-            share_td = '<td style="color:#94a3b8;font-size:12px;">待更新</td>'
+            share_td = '<td style="color:#94a3b8;font-size:12px;white-space:nowrap;">待更新</td>'
 
         pct_color = "#d93025" if (pct is not None and pct > 0) else ("#188038" if (pct is not None and pct < 0) else "#333")
         price_text = f"{price:.3f}" if price is not None else "--"
         pct_text = f"{pct:+.2f}%" if pct is not None else "--"
         camp_chip = f'<span class="camp-chip" style="color:{cm["color"]};background:{cm["bg"]};">{cm["label"]}</span>'
         name_td = f'<td><strong>{safe_name}</strong>{camp_chip}<br><span class="code">{html_lib.escape(code_str)}</span> {badge}<div class="hint">{hint_text}</div></td>'
+
+        data_attrs = (
+            f'data-camp="{camp}" '
+            f'data-default="{idx}" '
+            f'data-prem="{f"{float(prem):.6f}" if has_row_iopv else ""}" '
+            f'data-pct="{f"{pct:.6f}" if pct is not None else ""}" '
+            f'data-turnover="{turnover:.2f}" '
+            f'data-flow="{f"{share_info["net_flow"]:.2f}" if (share_info["status"] == "ok" and share_info["net_flow"] is not None) else ""}" '
+            f'data-aum="{f"{share_info["est_aum"]:.2f}" if share_info["est_aum"] is not None else ""}" '
+            f'data-amp="{f"{amp_val:.6f}" if amp_val is not None else ""}" '
+            f'data-flow-valid="{"1" if (share_info["status"] == "ok" and share_info["net_flow"] is not None) else "0"}" '
+            f'data-flow-stale="{"1" if share_info["status"] == "stale" else "0"}"'
+        )
 
         if has_iopv:
             if has_row_iopv:
@@ -1049,7 +1596,7 @@ def generate_html(df: pd.DataFrame, update_time: str, today_date: str, source: s
                 iopv_sub = '<small style="color:#94a3b8;font-weight:normal;">--</small>'
 
             rows_html += f"""
-            <tr data-camp="{camp}">
+            <tr {data_attrs}>
                 {name_td}
                 <td style="color:{prem_color};font-weight:bold;white-space:nowrap;">{prem_text}<br>{iopv_sub}</td>
                 <td style="color:{pct_color};white-space:nowrap;">{price_text}<br><small>{pct_text}</small></td>
@@ -1057,12 +1604,12 @@ def generate_html(df: pd.DataFrame, update_time: str, today_date: str, source: s
                 {share_td}
             </tr>"""
         else:
-            amp_text = f"{r['日内振幅']:.2f}%" if pd.notna(r["日内振幅"]) else "--"
+            amp_text = f"{amp_val:.2f}%" if amp_val is not None else "--"
             low_v = r.get("最低")
             high_v = r.get("最高")
             range_text = f"{low_v:.3f}-{high_v:.3f}" if (pd.notna(low_v) and pd.notna(high_v) and low_v > 0) else ""
             rows_html += f"""
-            <tr data-camp="{camp}">
+            <tr {data_attrs}>
                 {name_td}
                 <td style="color:{pct_color};font-weight:bold;white-space:nowrap;">{price_text}<br><small>{pct_text}</small></td>
                 <td style="white-space:nowrap;">{amp_text}<br><small style="color:#94a3b8;">{range_text}</small></td>
@@ -1071,21 +1618,44 @@ def generate_html(df: pd.DataFrame, update_time: str, today_date: str, source: s
             </tr>"""
 
     if has_iopv:
-        thead_html = "<tr><th>ETF 名称 & 解读</th><th>溢价率 / IOPV</th><th>现价 / 涨跌</th><th>成交额</th><th>盘后份额变动</th></tr>"
+        thead_html = (
+            '<tr><th>ETF 名称 & 解读</th>'
+            '<th>溢价率 / IOPV<a class="fn-ref" href="#fn-1">①</a></th>'
+            '<th>现价 / 涨跌</th>'
+            '<th>成交额</th>'
+            '<th>盘后份额变动<a class="fn-ref" href="#fn-2">②</a></th></tr>'
+        )
     else:
-        thead_html = "<tr><th>ETF 名称 & 解读</th><th>现价 / 涨跌</th><th>振幅 / 区间</th><th>成交额</th><th>盘后份额变动</th></tr>"
+        thead_html = (
+            '<tr><th>ETF 名称 & 解读</th>'
+            '<th>现价 / 涨跌</th>'
+            '<th>振幅 / 区间</th>'
+            '<th>成交额</th>'
+            '<th>盘后份额变动<a class="fn-ref" href="#fn-2">②</a></th></tr>'
+        )
 
-    camp_panel_html, bark_camp_line = build_camp_panel_html(rows_data)
-    flow_rank_html = build_flow_rank_html(rows_data, history)
+    mismatch_bar_html = build_date_mismatch_bar_html(quote_date, history, exch_pair_stale)
+    camp_panel_html, camp_json, bark_camp_line = build_camp_panel_html(rows_data)
+    flow_rank_html = build_flow_rank_html(rows_data, history, exch_pair_stale)
     summary_html = build_summary_html(rows_data, alert_names, has_iopv)
 
-    filter_btns = [f'<button class="filter-btn active" onclick="filterCamp(\'all\', this)">全部 ({len(rows_data)})</button>']
+    filter_btns = [f'<button type="button" class="filter-btn active" onclick="filterCamp(\'all\', this)">全部 ({len(rows_data)})</button>']
     for k in CAMP_ORDER:
         if camp_counts[k] > 0:
             filter_btns.append(
-                f'<button class="filter-btn" onclick="filterCamp(\'{k}\', this)">{CAMP_META[k]["label"]} ({camp_counts[k]})</button>'
+                f'<button type="button" class="filter-btn" onclick="filterCamp(\'{k}\', this)">{CAMP_META[k]["label"]} ({camp_counts[k]})</button>'
             )
-    filter_bar_html = f'<div class="filter-bar">{"".join(filter_btns)}</div>'
+    filter_bar_html = f'<div class="filter-bar"><span class="ctrl-label">筛选：</span>{"".join(filter_btns)}</div>'
+
+    sort_defs = [("default", "默认")]
+    if has_iopv:
+        sort_defs.append(("prem", "溢价率"))
+    sort_defs.extend([("pct", "涨跌幅"), ("turnover", "成交额"), ("flow", "估算净申赎")])
+    sort_btns = []
+    for k, lb in sort_defs:
+        cls = "sort-btn active" if k == "default" else "sort-btn"
+        sort_btns.append(f'<button type="button" class="{cls}" data-label="{lb}" onclick="sortTable(\'{k}\', this)">{lb}</button>')
+    sort_bar_html = f'<div class="sort-bar"><span class="ctrl-label">排序：</span>{"".join(sort_btns)}</div>'
 
     source_map = {
         "eastmoney": "东方财富",
@@ -1093,19 +1663,31 @@ def generate_html(df: pd.DataFrame, update_time: str, today_date: str, source: s
         "sina": "新浪财经（备用源）",
     }
     sse_dates = sorted(history.get("sse", {}).keys())
-    share_date_note = f" | 份额最新：{sse_dates[-1]}" if sse_dates else ""
+    szse_dates = sorted(history.get("szse", {}).keys())
+    share_parts = []
+    if sse_dates:
+        share_parts.append(f"沪{sse_dates[-1][5:]}")
+    if szse_dates:
+        share_parts.append(f"深{szse_dates[-1][5:]}")
+    share_date_note = f" | 份额最新：{' / '.join(share_parts)}" if share_parts else ""
 
     html_doc = (
         HTML_TEMPLATE
         .replace("__UPDATE_TIME__", update_time)
+        .replace("__QUOTE_DATE__", quote_date)
         .replace("__SOURCE_LABEL__", source_map.get(source, source))
         .replace("__SHARE_DATE_NOTE__", share_date_note)
+        .replace("__MISMATCH_BAR_HTML__", mismatch_bar_html)
         .replace("__CAMP_PANEL_HTML__", camp_panel_html)
         .replace("__FLOW_RANK_HTML__", flow_rank_html)
         .replace("__SUMMARY_HTML__", summary_html)
         .replace("__FILTER_BAR_HTML__", filter_bar_html)
+        .replace("__SORT_BAR_HTML__", sort_bar_html)
+        .replace("__HAS_IOPV_FLAG__", "1" if has_iopv else "0")
         .replace("__THEAD_HTML__", thead_html)
         .replace("__ROWS_HTML__", rows_html)
+        .replace("__CAMP_DATA_JSON__", camp_json)
+        .replace("__STALE_PCT__", f"{STALE_RATIO_THRESHOLD*100:.0f}")
         .replace("__MIN_T_LABEL__", min_t_label)
         .replace("__PREM_TH__", f"{PREMIUM_THRESHOLD:.2f}")
         .replace("__DISC_TH__", f"{DISCOUNT_THRESHOLD:.2f}")
@@ -1114,16 +1696,19 @@ def generate_html(df: pd.DataFrame, update_time: str, today_date: str, source: s
 
     with open("index.html", "w", encoding="utf-8") as f:
         f.write(html_doc)
-    print(f"网页 index.html 生成成功！（含IOPV: {has_iopv}）")
+    print(f"网页 index.html 生成成功！（含IOPV: {has_iopv}, 行情日期: {quote_date}）")
     return bark_camp_line, rows_data
 
 
-def send_shares_recap_bark(now_str: str, bark_camp_line: str, rows_data: list, history: dict, force: bool):
-    """盘后份额更新成功后，推送一条简洁的真实净申赎复盘"""
+def send_shares_recap_bark(now_str: str, bark_camp_line: str, rows_data: list, history: dict, exch_pair_stale: dict, force: bool):
+    """盘后份额更新成功后，推送简洁复盘（带未日更自检提示）"""
     with_flow = [x for x in rows_data if x["net_flow"] is not None]
     if not with_flow:
         if force:
-            send_bark(f"ℹ️ ETF 份额同步完成 ({now_str})", "已完成本次检查（可能处于首日建档或交易所暂未发布新数据），请打开网页看板查看详情。")
+            send_bark(
+                f"ℹ️ ETF 份额同步完成 ({now_str})",
+                "已完成本次检查（可能处于首日建档、交易所未更新或触发未日更自检），请打开网页看板查看详情。",
+            )
         return
 
     sse_dates = sorted(history.get("sse", {}).keys())
@@ -1140,6 +1725,9 @@ def send_shares_recap_bark(now_str: str, bark_camp_line: str, rows_data: list, h
     lines = []
     if bark_camp_line:
         lines.append(bark_camp_line)
+    stale_flags = [nm for k, nm in (("sse", "上交所"), ("szse", "深交所")) if exch_pair_stale.get(k, {}).get("pair_stale")]
+    if stale_flags:
+        lines.append(f"⚠️ 自检提示：{'、'.join(stale_flags)}最新快照疑似未日更，已从排名中剔除")
     if inflows:
         lines.append("\n🔥 真实净申购 Top 3：")
         for x in inflows:
@@ -1161,11 +1749,10 @@ def main():
     beijing_tz = datetime.timezone(datetime.timedelta(hours=8))
     now_bjt = datetime.datetime.now(beijing_tz)
     now_str = now_bjt.strftime("%Y-%m-%d %H:%M")
-    today_date = now_bjt.strftime("%Y-%m-%d")
 
     history = load_shares_history()
 
-    # 1. 拉取全市场行情（同时提供价格基准用于份额单位校验与金额估算）
+    # 1. 拉取全市场行情
     df, source = fetch_etf_data()
     for col in ["最新价", "涨跌幅", "成交额", "IOPV实时估值", "昨收", "最高", "最低"]:
         if col in df.columns:
@@ -1191,7 +1778,12 @@ def main():
     elif not os.path.exists(HISTORY_FILE):
         save_shares_history(history)
 
-    # 3. 过滤关注池并补齐 IOPV
+    exch_pair_stale = {
+        "sse": evaluate_exchange_pair_stale(history, "sse"),
+        "szse": evaluate_exchange_pair_stale(history, "szse"),
+    }
+
+    # 3. 过滤关注池并补齐 IOPV（同时提取真实行情日期）
     if WATCHLIST:
         target_df = df[df["代码"].isin(WATCHLIST)].copy()
     else:
@@ -1201,8 +1793,9 @@ def main():
     if "IOPV实时估值" not in target_df.columns:
         target_df["IOPV实时估值"] = float("nan")
 
+    tencent_quote_date = ""
     if source == "sina":
-        iopv_map = fetch_tencent_iopv(target_df["代码"].tolist())
+        iopv_map, tencent_quote_date = fetch_tencent_iopv(target_df["代码"].tolist())
         if iopv_map:
             def _match_iopv(row):
                 val = iopv_map.get(str(row["代码"]).strip())
@@ -1214,6 +1807,11 @@ def main():
             target_df["IOPV实时估值"] = target_df.apply(_match_iopv, axis=1)
             if target_df["IOPV实时估值"].notna().any():
                 source = "sina+tencent"
+    else:
+        # 东方财富源下也顺便从腾讯拉一次行情日期（失败则按时间推断）
+        _, tencent_quote_date = fetch_tencent_iopv(target_df["代码"].tolist()[:3])
+
+    quote_date = estimate_quote_date(now_bjt, tencent_quote_date)
 
     target_df["实时溢价率"] = target_df.apply(
         lambda r: (r["最新价"] - r["IOPV实时估值"]) / r["IOPV实时估值"] * 100
@@ -1229,16 +1827,17 @@ def main():
     )
 
     has_iopv = bool(target_df["IOPV实时估值"].notna().any())
-    bark_camp_line, rows_data = generate_html(target_df, now_str, today_date, source, has_iopv, history)
+    bark_camp_line, rows_data = generate_html(
+        target_df, now_str, quote_date, source, has_iopv, history, exch_pair_stale
+    )
 
     # 4. 推送消息
     if args.mode == "shares":
         if new_share_found or IS_MANUAL_RUN:
-            send_shares_recap_bark(now_str, bark_camp_line, rows_data, history, force=IS_MANUAL_RUN)
+            send_shares_recap_bark(now_str, bark_camp_line, rows_data, history, exch_pair_stale, force=IS_MANUAL_RUN)
             save_shares_history(history)
         return
 
-    # intraday / all 模式推送盘中异动
     alerts = []
     for _, row in target_df.iterrows():
         if pd.isna(row["成交额"]) or row["成交额"] < MIN_TURNOVER:
@@ -1273,7 +1872,7 @@ def main():
         body = (f"{bark_camp_line}\n\n" if bark_camp_line else "") + "\n\n".join(alerts[:8])
         send_bark(f"📊 ETF 异动提醒 ({now_str})", body)
     elif args.mode == "all" or IS_MANUAL_RUN:
-        send_shares_recap_bark(now_str, bark_camp_line, rows_data, history, force=True)
+        send_shares_recap_bark(now_str, bark_camp_line, rows_data, history, exch_pair_stale, force=True)
         save_shares_history(history)
 
 
