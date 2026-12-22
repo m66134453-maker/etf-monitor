@@ -1571,17 +1571,26 @@ def generate_html(
         camp_chip = f'<span class="camp-chip" style="color:{cm["color"]};background:{cm["bg"]};">{cm["label"]}</span>'
         name_td = f'<td><strong>{safe_name}</strong>{camp_chip}<br><span class="code">{html_lib.escape(code_str)}</span> {badge}<div class="hint">{hint_text}</div></td>'
 
+        prem_attr = f"{float(prem):.6f}" if has_row_iopv else ""
+        pct_attr = f"{pct:.6f}" if pct is not None else ""
+        has_valid_flow = bool(share_info["status"] == "ok" and share_info["net_flow"] is not None)
+        flow_attr = f"{share_info['net_flow']:.2f}" if has_valid_flow else ""
+        aum_attr = f"{share_info['est_aum']:.2f}" if share_info["est_aum"] is not None else ""
+        amp_attr = f"{amp_val:.6f}" if amp_val is not None else ""
+        flow_valid_attr = "1" if has_valid_flow else "0"
+        flow_stale_attr = "1" if share_info["status"] == "stale" else "0"
+
         data_attrs = (
             f'data-camp="{camp}" '
             f'data-default="{idx}" '
-            f'data-prem="{f"{float(prem):.6f}" if has_row_iopv else ""}" '
-            f'data-pct="{f"{pct:.6f}" if pct is not None else ""}" '
+            f'data-prem="{prem_attr}" '
+            f'data-pct="{pct_attr}" '
             f'data-turnover="{turnover:.2f}" '
-            f'data-flow="{f"{share_info["net_flow"]:.2f}" if (share_info["status"] == "ok" and share_info["net_flow"] is not None) else ""}" '
-            f'data-aum="{f"{share_info["est_aum"]:.2f}" if share_info["est_aum"] is not None else ""}" '
-            f'data-amp="{f"{amp_val:.6f}" if amp_val is not None else ""}" '
-            f'data-flow-valid="{"1" if (share_info["status"] == "ok" and share_info["net_flow"] is not None) else "0"}" '
-            f'data-flow-stale="{"1" if share_info["status"] == "stale" else "0"}"'
+            f'data-flow="{flow_attr}" '
+            f'data-aum="{aum_attr}" '
+            f'data-amp="{amp_attr}" '
+            f'data-flow-valid="{flow_valid_attr}" '
+            f'data-flow-stale="{flow_stale_attr}"'
         )
 
         if has_iopv:
