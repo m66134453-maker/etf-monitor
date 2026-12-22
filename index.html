@@ -7,14 +7,22 @@
     <style>
         * { box-sizing: border-box; }
         body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: #f3f5f9; color: #1e293b; margin: 0; padding: 12px; line-height: 1.5; }
-        .container { max-width: 900px; margin: 0 auto; background: #fff; border-radius: 14px; padding: 16px; box-shadow: 0 2px 12px rgba(15,23,42,0.06); }
+        .container { max-width: 920px; margin: 0 auto; background: #fff; border-radius: 14px; padding: 16px; box-shadow: 0 2px 12px rgba(15,23,42,0.06); }
         h2 { margin: 0 0 4px 0; font-size: 20px; }
-        .meta { color: #64748b; font-size: 12.5px; margin-bottom: 14px; }
+        .meta { color: #64748b; font-size: 12.5px; margin-bottom: 10px; }
+
+        /* 日期错位与未日更提醒条 */
+        .mismatch-bar { background: #fffbeb; border-left: 4px solid #f59e0b; border-radius: 8px; padding: 8px 12px; margin-bottom: 12px; font-size: 12.5px; color: #92400e; line-height: 1.5; }
 
         /* 攻防卡片 */
         .camp-card { border: 1px solid #e2e8f0; border-radius: 12px; padding: 14px; margin-bottom: 14px; background: #fafcff; }
         .camp-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; }
+        .camp-head-right { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
         .camp-title { font-weight: 700; font-size: 15px; }
+        .mode-toggle { display: inline-flex; background: #e2e8f0; border-radius: 999px; padding: 2px; gap: 2px; }
+        .mode-btn { border: none; background: transparent; color: #475569; font-size: 11.5px; padding: 3px 9px; border-radius: 999px; cursor: pointer; font-weight: 600; }
+        .mode-btn.active { background: #fff; color: #0f172a; box-shadow: 0 1px 2px rgba(15,23,42,0.12); }
+        .mode-btn:disabled { opacity: 0.45; cursor: not-allowed; }
         .verdict-badge { padding: 3px 10px; border-radius: 999px; font-size: 12.5px; font-weight: 700; }
         .camp-sub { font-size: 12.5px; color: #475569; margin: 6px 0 10px 0; }
         .balance-labels { display: flex; justify-content: space-between; font-size: 12px; font-weight: 600; margin-bottom: 4px; }
@@ -29,13 +37,14 @@
         .cb-head small { font-weight: 400; color: #64748b; }
         .cb-main { margin-bottom: 3px; }
         .cb-meta { color: #475569; font-size: 12px; margin-top: 2px; }
+        .cb-warn { color: #b45309; font-size: 11.5px; }
         .mini-strip { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
         .mini-pill { background: #fff; border: 1px solid #e2e8f0; border-radius: 8px; padding: 5px 10px; font-size: 12px; color: #334155; }
 
         /* 盘后真实份额动向卡片 */
         .flow-card { border: 1px solid #e2e8f0; border-radius: 12px; padding: 14px; margin-bottom: 14px; background: #fff; }
         .flow-title { font-weight: 700; font-size: 14.5px; }
-        .flow-sub { font-size: 12px; color: #64748b; margin: 4px 0 10px 0; }
+        .flow-sub { font-size: 12px; color: #64748b; margin: 4px 0 10px 0; line-height: 1.45; }
         .flow-empty { font-size: 12.5px; color: #64748b; margin-top: 6px; background: #f8fafc; padding: 10px; border-radius: 8px; }
         .flow-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
         .fc-head { font-size: 12.5px; font-weight: 700; margin-bottom: 6px; }
@@ -43,18 +52,23 @@
         .flow-item:last-child { border-bottom: none; }
         .flow-none { font-size: 12px; color: #94a3b8; }
 
-        /* 概览与筛选 */
+        /* 概览、筛选与排序 */
         .summary { background: #f0f6ff; border-left: 4px solid #2563eb; border-radius: 8px; padding: 9px 12px; margin-bottom: 12px; font-size: 13px; color: #1e293b; }
         .summary p { margin: 3px 0; }
-        .filter-bar { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
-        .filter-btn { border: 1px solid #cbd5e1; background: #fff; color: #334155; border-radius: 999px; padding: 4px 12px; font-size: 12px; cursor: pointer; }
+        .controls-wrap { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 10px; }
+        .filter-bar, .sort-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+        .ctrl-label { font-size: 11.5px; color: #64748b; margin-right: 2px; }
+        .filter-btn, .sort-btn { border: 1px solid #cbd5e1; background: #fff; color: #334155; border-radius: 999px; padding: 4px 11px; font-size: 12px; cursor: pointer; }
         .filter-btn.active { background: #1e293b; color: #fff; border-color: #1e293b; }
+        .sort-btn.active { background: #eff6ff; color: #1d4ed8; border-color: #60a5fa; font-weight: 600; }
 
         /* 表格 */
         .table-wrap { overflow-x: auto; }
-        table { width: 100%; border-collapse: collapse; font-size: 13.5px; min-width: 540px; }
+        table { width: 100%; border-collapse: collapse; font-size: 13.5px; min-width: 560px; }
         th, td { padding: 10px 6px; text-align: left; border-bottom: 1px solid #eef2f6; vertical-align: top; }
         th { color: #64748b; font-weight: 600; font-size: 12px; white-space: nowrap; }
+        .fn-ref { font-size: 10.5px; color: #2563eb; text-decoration: none; margin-left: 2px; }
+        tfoot td { background: #f8fafc; border-top: 2px solid #cbd5e1; border-bottom: none; font-weight: 600; font-size: 12.5px; color: #1e293b; }
         .code { color: #94a3b8; font-size: 11.5px; }
         .camp-chip { display: inline-block; padding: 1px 5px; border-radius: 4px; font-size: 10.5px; font-weight: 600; margin-left: 4px; vertical-align: middle; }
         .hint { color: #64748b; font-size: 11.5px; margin-top: 3px; line-height: 1.35; }
@@ -63,15 +77,16 @@
         .cold { background: #16a34a; }
         .warn { background: #d97706; }
         .buy { background: #0891b2; }
+        .stale-text { color: #b45309; font-size: 12px; font-weight: 600; }
 
-        /* 指南 */
+        /* 指南与脚注 */
         .guide { margin-top: 16px; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 10px; padding: 10px 14px; font-size: 12.5px; color: #475569; }
         .guide summary { cursor: pointer; font-weight: 700; color: #1e293b; outline: none; }
         .guide ul { margin: 8px 0 4px 0; padding-left: 18px; }
         .guide li { margin: 6px 0; }
         .note { margin-top: 8px; padding-top: 8px; border-top: 1px dashed #cbd5e1; color: #64748b; font-size: 12px; }
 
-        @media (max-width: 600px) {
+        @media (max-width: 640px) {
             .camp-grid, .flow-grid { grid-template-columns: 1fr; }
         }
     </style>
@@ -79,42 +94,39 @@
 <body>
     <div class="container">
         <h2>📊 场内 ETF 实时流向与攻防看板</h2>
-        <div class="meta">最后更新：2026-12-22 15:40 | 行情源：新浪财经 + 腾讯IOPV | 份额最新：2026-12-21</div>
+        <div class="meta">最后更新：2026-12-22 16:33 | 行情日期：2026-12-22 | 行情源：新浪财经 + 腾讯IOPV | 份额最新：沪12-21</div>
+        <div class="mismatch-bar">📅 <strong>口径提示</strong>：• 当前行情日期为 <strong>2026-12-22</strong>，份额最新仅至 <strong>上交所 2026-12-21 / 深交所暂缺</strong>。请分开解读「当日盘面情绪」与「上一披露日份额」，暂不混算“假热闹 / 越跌越买”。<br>• 深交所份额本次未拉取成功，请查看 Actions 中 [SZSE] 日志</div>
         
-    <div class="camp-card">
+    <div class="camp-card" id="camp-card">
         <div class="camp-head">
             <div class="camp-title">🧭 一屏看懂：今天资金在「进攻」还是「防守」？</div>
-            <div class="verdict-badge" style="color:#2563eb;background:#eff6ff;">🛡️ 偏防守（红利/避险抗跌）</div>
+            <div class="camp-head-right">
+                <div class="mode-toggle" role="group" aria-label="涨跌权重口径">
+                    <button type="button" class="mode-btn" data-mode="weighted" onclick="setWeightMode('weighted')">规模加权</button>
+                    <button type="button" class="mode-btn" data-mode="equal" onclick="setWeightMode('equal')">等权</button>
+                </div>
+                <div class="verdict-badge" id="camp-verdict">🛡️ 偏防守（红利/避险抗跌）</div>
+            </div>
         </div>
-        <div class="camp-sub">今天资金偏好稳健与避险，注意追高弹性板块的风险。（攻防均涨差值：<strong>-3.23%</strong>）</div>
+        <div class="camp-sub" id="camp-sub">正在计算攻防口径...</div>
         <div class="balance-labels">
-            <span style="color:#dc2626;">🔥 进攻均涨 -2.83%</span>
-            <span style="color:#2563eb;">防守均涨 +0.40% 🛡️</span>
+            <span style="color:#dc2626;" id="bal-atk-label">🔥 进攻 --</span>
+            <span style="color:#2563eb;" id="bal-dfn-label">防守 -- 🛡️</span>
         </div>
         <div class="balance-bar">
-            <div class="bar-atk" style="width:15.0%;"></div>
-            <div class="bar-dfn" style="width:85.0%;"></div>
+            <div class="bar-atk" id="bar-atk" style="width:50%;"></div>
+            <div class="bar-dfn" id="bar-dfn" style="width:50%;"></div>
         </div>
         <div class="camp-grid">
-            <div class="camp-box atk-box">
-                <div class="cb-head">🔥 进攻阵营 <small>(5只)</small></div>
-                <div class="cb-main">均涨跌 <strong style="color:#188038;">-2.83%</strong> · 成交 <strong>251.1亿</strong></div>
-                <div class="cb-meta">最新份额估算：<strong style="color:#d93025;">+34.50亿</strong></div>
-                <div class="cb-meta">领跑：证券ETF国泰 (-0.41%)</div>
-            </div>
-            <div class="camp-box dfn-box">
-                <div class="cb-head">🛡️ 防守阵营 <small>(4只)</small></div>
-                <div class="cb-main">均涨跌 <strong style="color:#d93025;">+0.40%</strong> · 成交 <strong>51.5亿</strong></div>
-                <div class="cb-meta">最新份额估算：<strong style="color:#d93025;">+3855万</strong></div>
-                <div class="cb-meta">领跑：银行ETF华宝 (+1.47%)</div>
-            </div>
+            <div class="camp-box atk-box" id="box-attack"></div>
+            <div class="camp-box dfn-box" id="box-defense"></div>
         </div>
-        <div class="mini-strip"><div class="mini-pill">⚖️ 核心宽基（3只）：均涨 <strong style="color:#188038;">-1.09%</strong> · 成交 307.9亿 | 份额 +67.70亿</div><div class="mini-pill">🌏 跨境观察（3只）：均涨 <strong style="color:#188038;">-1.35%</strong> · 成交 41.0亿 | 份额 -9296万</div></div>
+        <div class="mini-strip" id="mini-strip"></div>
     </div>
         
     <div class="flow-card">
         <div class="flow-title">🏦 盘后真实份额动向（按估算净申赎金额排序）</div>
-        <div class="flow-sub">官方披露对比：上交所 2026-12-21 较 2026-12-18（金额为「份额增减 × 参考价」估算，红色=净申购流入，绿色=净赎回撤离）</div>
+        <div class="flow-sub">官方披露对比：上交所 2026-12-21 较 2026-12-18；深交所暂缺 （参与排名 15/16 只，缺 159915）<br>金额为「份额增减 × 参考价」估算，红色=净申购流入，绿色=净赎回撤离。</div>
         <div class="flow-grid">
             <div class="flow-col">
                 <div class="fc-head" style="color:#d93025;">🔥 真实净申购 Top 3</div>
@@ -127,147 +139,394 @@
         </div>
     </div>
         <div class="summary"><p>关注池共 <strong>16</strong> 只：红盘 <strong>3</strong> 只、绿盘 <strong>13</strong> 只（平盘 0 只），整体偏弱。</p><p>领涨 <strong>银行ETF华宝</strong>（+1.47%）；领跌 <strong>半导体ETF国联安</strong>（-4.36%）；最活跃 <strong>沪深300ETF华泰柏瑞</strong>（195.59亿）。</p><p>⚠️ <strong>当前重点异动</strong>：纳指ETF国泰（溢价 +18.59%）、中概互联网ETF易方达（溢价 -1.60%）（共 2 只）。</p></div>
-        <div class="filter-bar"><button class="filter-btn active" onclick="filterCamp('all', this)">全部 (16)</button><button class="filter-btn" onclick="filterCamp('attack', this)">进攻 (5)</button><button class="filter-btn" onclick="filterCamp('defense', this)">防守 (4)</button><button class="filter-btn" onclick="filterCamp('core', this)">宽基 (3)</button><button class="filter-btn" onclick="filterCamp('cross', this)">跨境 (3)</button><button class="filter-btn" onclick="filterCamp('other', this)">其他 (1)</button></div>
+        <div class="controls-wrap">
+            <div class="filter-bar"><span class="ctrl-label">筛选：</span><button type="button" class="filter-btn active" onclick="filterCamp('all', this)">全部 (16)</button><button type="button" class="filter-btn" onclick="filterCamp('attack', this)">进攻 (5)</button><button type="button" class="filter-btn" onclick="filterCamp('defense', this)">防守 (4)</button><button type="button" class="filter-btn" onclick="filterCamp('core', this)">宽基 (3)</button><button type="button" class="filter-btn" onclick="filterCamp('cross', this)">跨境 (3)</button><button type="button" class="filter-btn" onclick="filterCamp('other', this)">其他 (1)</button></div>
+            <div class="sort-bar"><span class="ctrl-label">排序：</span><button type="button" class="sort-btn active" data-label="默认" onclick="sortTable('default', this)">默认</button><button type="button" class="sort-btn" data-label="溢价率" onclick="sortTable('prem', this)">溢价率</button><button type="button" class="sort-btn" data-label="涨跌幅" onclick="sortTable('pct', this)">涨跌幅</button><button type="button" class="sort-btn" data-label="成交额" onclick="sortTable('turnover', this)">成交额</button><button type="button" class="sort-btn" data-label="估算净申赎" onclick="sortTable('flow', this)">估算净申赎</button></div>
+        </div>
         <div class="table-wrap">
-            <table>
-                <thead><tr><th>ETF 名称 & 解读</th><th>溢价率 / IOPV</th><th>现价 / 涨跌</th><th>成交额</th><th>盘后份额变动</th></tr></thead>
-                <tbody>
-            <tr data-camp="cross">
+            <table id="etf-table" data-has-iopv="1">
+                <thead><tr><th>ETF 名称 & 解读</th><th>溢价率 / IOPV<a class="fn-ref" href="#fn-1">①</a></th><th>现价 / 涨跌</th><th>成交额</th><th>盘后份额变动<a class="fn-ref" href="#fn-2">②</a></th></tr></thead>
+                <tbody id="etf-tbody">
+            <tr data-camp="cross" data-default="0" data-prem="18.587680" data-pct="-0.271000" data-turnover="376003244.00" data-flow="0.00" data-aum="21402989426.00" data-amp="1.263538" data-flow-valid="1" data-flow-stale="0">
                 <td><strong>纳指ETF国泰</strong><span class="camp-chip" style="color:#7c3aed;background:#f5f3ff;">跨境</span><br><span class="code">513100</span> <span class="tag hot">高溢价</span><div class="hint">跨境类常见溢价偏高，买价明显贵于估值，小心溢价回落</div></td>
                 <td style="color:#d93025;font-weight:bold;white-space:nowrap;">+18.59%<br><small style="color:#94a3b8;font-weight:normal;">估 1.864</small></td>
                 <td style="color:#188038;white-space:nowrap;">2.210<br><small>-0.27%</small></td>
                 <td style="white-space:nowrap;">3.76亿</td>
                 <td style="color:#64748b;font-weight:600;white-space:nowrap;">约 +0元<br><small style="font-weight:normal;color:#64748b;">+0份 · 12-21</small></td>
             </tr>
-            <tr data-camp="cross">
+            <tr data-camp="cross" data-default="1" data-prem="0.428797" data-pct="-2.198000" data-turnover="2247160446.00" data-flow="-91225000.00" data-aum="39997382977.50" data-amp="2.197802" data-flow-valid="1" data-flow-stale="0">
                 <td><strong>恒生科技ETF华夏</strong><span class="camp-chip" style="color:#7c3aed;background:#f5f3ff;">跨境</span><br><span class="code">513180</span> <div class="hint">略贵于估值，情绪偏暖</div></td>
-                <td style="color:#333;font-weight:bold;white-space:nowrap;">+0.38%<br><small style="color:#94a3b8;font-weight:normal;">估 0.443</small></td>
+                <td style="color:#333;font-weight:bold;white-space:nowrap;">+0.43%<br><small style="color:#94a3b8;font-weight:normal;">估 0.443</small></td>
                 <td style="color:#188038;white-space:nowrap;">0.445<br><small>-2.20%</small></td>
                 <td style="white-space:nowrap;">22.47亿</td>
                 <td style="color:#188038;font-weight:600;white-space:nowrap;">约 -9122万<br><small style="font-weight:normal;color:#64748b;">-2.05亿份 · 12-21</small></td>
             </tr>
-            <tr data-camp="defense">
+            <tr data-camp="defense" data-default="2" data-prem="0.032347" data-pct="0.897000" data-turnover="699963936.00" data-flow="108856000.00" data-aum="29241580059.60" data-amp="1.386623" data-flow-valid="1" data-flow-stale="0">
                 <td><strong>红利低波ETF华泰柏瑞</strong><span class="camp-chip" style="color:#2563eb;background:#eff6ff;">防守</span><br><span class="code">512890</span> <div class="hint">价格贴近估值，运行平稳</div></td>
                 <td style="color:#333;font-weight:bold;white-space:nowrap;">+0.03%<br><small style="color:#94a3b8;font-weight:normal;">估 1.237</small></td>
                 <td style="color:#d93025;white-space:nowrap;">1.237<br><small>+0.90%</small></td>
                 <td style="white-space:nowrap;">7.00亿</td>
                 <td style="color:#d93025;font-weight:600;white-space:nowrap;">约 +1.09亿<br><small style="font-weight:normal;color:#64748b;">+8800万份 · 12-21</small></td>
             </tr>
-            <tr data-camp="attack">
+            <tr data-camp="attack" data-default="3" data-prem="0.008696" data-pct="-3.402000" data-turnover="9591859736.00" data-flow="" data-aum="" data-amp="4.031919" data-flow-valid="0" data-flow-stale="0">
                 <td><strong>创业板ETF易方达</strong><span class="camp-chip" style="color:#dc2626;background:#fef2f2;">进攻</span><br><span class="code">159915</span> <div class="hint">价格贴近估值，运行平稳</div></td>
                 <td style="color:#333;font-weight:bold;white-space:nowrap;">+0.01%<br><small style="color:#94a3b8;font-weight:normal;">估 2.300</small></td>
                 <td style="color:#188038;white-space:nowrap;">2.300<br><small>-3.40%</small></td>
                 <td style="white-space:nowrap;">95.92亿</td>
-                <td style="color:#94a3b8;font-size:12px;">待更新</td>
+                <td style="color:#94a3b8;font-size:12px;white-space:nowrap;">待更新</td>
             </tr>
-            <tr data-camp="defense">
+            <tr data-camp="defense" data-default="4" data-prem="0.000000" data-pct="1.467000" data-turnover="779658337.00" data-flow="-64188600.00" data-aum="10858373630.10" data-amp="1.805869" data-flow-valid="1" data-flow-stale="0">
                 <td><strong>银行ETF华宝</strong><span class="camp-chip" style="color:#2563eb;background:#eff6ff;">防守</span><br><span class="code">512800</span> <div class="hint">价格贴近估值，运行平稳</div></td>
                 <td style="color:#333;font-weight:bold;white-space:nowrap;">+0.00%<br><small style="color:#94a3b8;font-weight:normal;">估 0.899</small></td>
                 <td style="color:#d93025;white-space:nowrap;">0.899<br><small>+1.47%</small></td>
                 <td style="white-space:nowrap;">7.80亿</td>
                 <td style="color:#188038;font-weight:600;white-space:nowrap;">约 -6419万<br><small style="font-weight:normal;color:#64748b;">-7140万份 · 12-21</small></td>
             </tr>
-            <tr data-camp="defense">
+            <tr data-camp="defense" data-default="5" data-prem="-0.055042" data-pct="0.759000" data-turnover="373416332.00" data-flow="18975000.00" data-aum="18703056165.00" data-amp="1.109813" data-flow-valid="1" data-flow-stale="0">
                 <td><strong>红利ETF华泰柏瑞</strong><span class="camp-chip" style="color:#2563eb;background:#eff6ff;">防守</span><br><span class="code">510880</span> <div class="hint">价格贴近估值，运行平稳</div></td>
                 <td style="color:#333;font-weight:bold;white-space:nowrap;">-0.06%<br><small style="color:#94a3b8;font-weight:normal;">估 3.452</small></td>
                 <td style="color:#d93025;white-space:nowrap;">3.450<br><small>+0.76%</small></td>
                 <td style="white-space:nowrap;">3.73亿</td>
                 <td style="color:#d93025;font-weight:600;white-space:nowrap;">约 +1898万<br><small style="font-weight:normal;color:#64748b;">+550万份 · 12-21</small></td>
             </tr>
-            <tr data-camp="defense">
+            <tr data-camp="defense" data-default="6" data-prem="-0.058232" data-pct="-1.508000" data-turnover="3300486089.00" data-flow="-25092000.00" data-aum="82897627104.00" data-amp="0.974243" data-flow-valid="1" data-flow-stale="0">
                 <td><strong>黄金ETF华安</strong><span class="camp-chip" style="color:#2563eb;background:#eff6ff;">防守</span><br><span class="code">518880</span> <div class="hint">价格贴近估值，运行平稳</div></td>
                 <td style="color:#333;font-weight:bold;white-space:nowrap;">-0.06%<br><small style="color:#94a3b8;font-weight:normal;">估 7.384</small></td>
                 <td style="color:#188038;white-space:nowrap;">7.380<br><small>-1.51%</small></td>
                 <td style="white-space:nowrap;">33.00亿</td>
                 <td style="color:#188038;font-weight:600;white-space:nowrap;">约 -2509万<br><small style="font-weight:normal;color:#64748b;">-340万份 · 12-21</small></td>
             </tr>
-            <tr data-camp="attack">
+            <tr data-camp="attack" data-default="7" data-prem="-0.093760" data-pct="-0.415000" data-turnover="744783543.00" data-flow="-223447000.00" data-aum="49156701548.50" data-amp="0.623053" data-flow-valid="1" data-flow-stale="0">
                 <td><strong>证券ETF国泰</strong><span class="camp-chip" style="color:#dc2626;background:#fef2f2;">进攻</span><br><span class="code">512880</span> <div class="hint">价格贴近估值，运行平稳</div></td>
                 <td style="color:#333;font-weight:bold;white-space:nowrap;">-0.09%<br><small style="color:#94a3b8;font-weight:normal;">估 0.960</small></td>
                 <td style="color:#188038;white-space:nowrap;">0.959<br><small>-0.41%</small></td>
                 <td style="white-space:nowrap;">7.45亿</td>
                 <td style="color:#188038;font-weight:600;white-space:nowrap;">约 -2.23亿<br><small style="font-weight:normal;color:#64748b;">-2.33亿份 · 12-21</small></td>
             </tr>
-            <tr data-camp="attack">
+            <tr data-camp="attack" data-default="8" data-prem="-0.095946" data-pct="-2.038000" data-turnover="4166177821.00" data-flow="1359456000.00" data-aum="82749930782.40" data-amp="2.587221" data-flow-valid="1" data-flow-stale="0">
                 <td><strong>中证1000ETF南方</strong><span class="camp-chip" style="color:#dc2626;background:#fef2f2;">进攻</span><br><span class="code">512100</span> <div class="hint">价格贴近估值，运行平稳</div></td>
                 <td style="color:#333;font-weight:bold;white-space:nowrap;">-0.10%<br><small style="color:#94a3b8;font-weight:normal;">估 2.501</small></td>
                 <td style="color:#188038;white-space:nowrap;">2.499<br><small>-2.04%</small></td>
                 <td style="white-space:nowrap;">41.66亿</td>
                 <td style="color:#d93025;font-weight:600;white-space:nowrap;">约 +13.59亿<br><small style="font-weight:normal;color:#64748b;">+5.44亿份 · 12-21</small></td>
             </tr>
-            <tr data-camp="core">
+            <tr data-camp="core" data-default="9" data-prem="-0.160951" data-pct="-0.812000" data-turnover="19559191869.00" data-flow="3211488000.00" data-aum="259203521606.40" data-amp="1.107011" data-flow-valid="1" data-flow-stale="0">
                 <td><strong>沪深300ETF华泰柏瑞</strong><span class="camp-chip" style="color:#475569;background:#f8fafc;">宽基</span><br><span class="code">510300</span> <div class="hint">价格贴近估值，运行平稳</div></td>
                 <td style="color:#333;font-weight:bold;white-space:nowrap;">-0.16%<br><small style="color:#94a3b8;font-weight:normal;">估 4.038</small></td>
                 <td style="color:#188038;white-space:nowrap;">4.032<br><small>-0.81%</small></td>
                 <td style="white-space:nowrap;">195.59亿</td>
                 <td style="color:#d93025;font-weight:600;white-space:nowrap;">约 +32.11亿<br><small style="font-weight:normal;color:#64748b;">+7.96亿份 · 12-21</small></td>
             </tr>
-            <tr data-camp="attack">
+            <tr data-camp="attack" data-default="10" data-prem="-0.169205" data-pct="-4.364000" data-turnover="1139649853.00" data-flow="187148000.00" data-aum="16538059522.40" data-amp="5.112219" data-flow-valid="1" data-flow-stale="0">
                 <td><strong>半导体ETF国联安</strong><span class="camp-chip" style="color:#dc2626;background:#fef2f2;">进攻</span><br><span class="code">512480</span> <div class="hint">价格贴近估值，运行平稳</div></td>
                 <td style="color:#333;font-weight:bold;white-space:nowrap;">-0.17%<br><small style="color:#94a3b8;font-weight:normal;">估 0.768</small></td>
                 <td style="color:#188038;white-space:nowrap;">0.767<br><small>-4.36%</small></td>
                 <td style="white-space:nowrap;">11.40亿</td>
                 <td style="color:#d93025;font-weight:600;white-space:nowrap;">约 +1.87亿<br><small style="font-weight:normal;color:#64748b;">+2.44亿份 · 12-21</small></td>
             </tr>
-            <tr data-camp="core">
+            <tr data-camp="core" data-default="11" data-prem="-0.194288" data-pct="-1.271000" data-turnover="4703113365.00" data-flow="3509912000.00" data-aum="98557863146.40" data-amp="1.937046" data-flow-valid="1" data-flow-stale="0">
                 <td><strong>中证500ETF南方</strong><span class="camp-chip" style="color:#475569;background:#f8fafc;">宽基</span><br><span class="code">510500</span> <div class="hint">价格贴近估值，运行平稳</div></td>
                 <td style="color:#333;font-weight:bold;white-space:nowrap;">-0.19%<br><small style="color:#94a3b8;font-weight:normal;">估 6.537</small></td>
                 <td style="color:#188038;white-space:nowrap;">6.524<br><small>-1.27%</small></td>
                 <td style="white-space:nowrap;">47.03亿</td>
                 <td style="color:#d93025;font-weight:600;white-space:nowrap;">约 +35.10亿<br><small style="font-weight:normal;color:#64748b;">+5.38亿份 · 12-21</small></td>
             </tr>
-            <tr data-camp="core">
+            <tr data-camp="core" data-default="12" data-prem="-0.231160" data-pct="-1.190000" data-turnover="6531517401.00" data-flow="48555000.00" data-aum="39904643404.60" data-amp="1.465201" data-flow-valid="1" data-flow-stale="0">
                 <td><strong>A500ETF华泰柏瑞</strong><span class="camp-chip" style="color:#475569;background:#f8fafc;">宽基</span><br><span class="code">563360</span> <div class="hint">略便宜于估值，买气偏弱</div></td>
                 <td style="color:#333;font-weight:bold;white-space:nowrap;">-0.23%<br><small style="color:#94a3b8;font-weight:normal;">估 1.081</small></td>
                 <td style="color:#188038;white-space:nowrap;">1.079<br><small>-1.19%</small></td>
                 <td style="white-space:nowrap;">65.32亿</td>
                 <td style="color:#d93025;font-weight:600;white-space:nowrap;">约 +4856万<br><small style="font-weight:normal;color:#64748b;">+4500万份 · 12-21</small></td>
             </tr>
-            <tr data-camp="other">
+            <tr data-camp="other" data-default="13" data-prem="-0.310720" data-pct="-0.517000" data-turnover="229042861.00" data-flow="-66990000.00" data-aum="13842557536.50" data-amp="1.033592" data-flow-valid="1" data-flow-stale="0">
                 <td><strong>医药ETF易方达</strong><span class="camp-chip" style="color:#0d9488;background:#f0fdfa;">其他</span><br><span class="code">512010</span> <div class="hint">略便宜于估值，买气偏弱</div></td>
                 <td style="color:#333;font-weight:bold;white-space:nowrap;">-0.31%<br><small style="color:#94a3b8;font-weight:normal;">估 0.386</small></td>
                 <td style="color:#188038;white-space:nowrap;">0.385<br><small>-0.52%</small></td>
                 <td style="white-space:nowrap;">2.29亿</td>
                 <td style="color:#188038;font-weight:600;white-space:nowrap;">约 -6699万<br><small style="font-weight:normal;color:#64748b;">-1.74亿份 · 12-21</small></td>
             </tr>
-            <tr data-camp="attack">
+            <tr data-camp="attack" data-default="14" data-prem="-0.412189" data-pct="-3.906000" data-turnover="9469596347.00" data-flow="2126916000.00" data-aum="145522819074.60" data-amp="4.261364" data-flow-valid="1" data-flow-stale="0">
                 <td><strong>科创50ETF华夏</strong><span class="camp-chip" style="color:#dc2626;background:#fef2f2;">进攻</span><br><span class="code">588000</span> <div class="hint">略便宜于估值，买气偏弱</div></td>
                 <td style="color:#333;font-weight:bold;white-space:nowrap;">-0.41%<br><small style="color:#94a3b8;font-weight:normal;">估 1.359</small></td>
                 <td style="color:#188038;white-space:nowrap;">1.353<br><small>-3.91%</small></td>
                 <td style="white-space:nowrap;">94.70亿</td>
                 <td style="color:#d93025;font-weight:600;white-space:nowrap;">约 +21.27亿<br><small style="font-weight:normal;color:#64748b;">+15.72亿份 · 12-21</small></td>
             </tr>
-            <tr data-camp="cross">
+            <tr data-camp="cross" data-default="15" data-prem="-1.600272" data-pct="-1.589000" data-turnover="1475739871.00" data-flow="-1734000.00" data-aum="35028909150.90" data-amp="1.248581" data-flow-valid="1" data-flow-stale="0">
                 <td><strong>中概互联网ETF易方达</strong><span class="camp-chip" style="color:#7c3aed;background:#f5f3ff;">跨境</span><br><span class="code">513050</span> <span class="tag cold">放量折价</span><div class="hint">卖盘偏重，成交价低于估值，短期承压</div></td>
                 <td style="color:#188038;font-weight:bold;white-space:nowrap;">-1.60%<br><small style="color:#94a3b8;font-weight:normal;">估 0.881</small></td>
                 <td style="color:#188038;white-space:nowrap;">0.867<br><small>-1.59%</small></td>
                 <td style="white-space:nowrap;">14.76亿</td>
                 <td style="color:#188038;font-weight:600;white-space:nowrap;">约 -173万<br><small style="font-weight:normal;color:#64748b;">-200万份 · 12-21</small></td>
             </tr></tbody>
+                <tfoot id="etf-tfoot"></tfoot>
             </table>
         </div>
         <details class="guide" open>
-            <summary>💡 看不懂指标？30 秒大白话速览（点击可收起）</summary>
+            <summary>💡 口径脚注与 30 秒大白话速览（点击可收起）</summary>
             <ul>
-                <li><strong>进攻 vs 防守</strong>：比较进攻阵营（创业板、科创50、半导体、证券、中证1000）与防守阵营（红利、低波、银行、黄金）的<strong>平均涨跌幅差值</strong>。进攻明显跑赢说明风险偏好偏高；防守更抗跌说明资金偏好避险求稳。</li>
-                <li><strong>盘后真实份额增减 / 估算净申赎</strong>：来自上交所/深交所盘后官方披露的真实基金份额变化，再乘以参考价估算出资金净流入/流出金额。<strong>这才是区分“盘中假热闹”和“大资金真申购”的关键</strong>（盘中期间展示的是上一统计日的披露结果，注意核对列内小字日期）。</li>
-                <li><strong>警惕假热闹 / 越跌越买</strong>（统计日与当前行情日一致时自动标注）：大涨但份额减少 = 警惕有人逢高赎回；下跌但份额大增 = 有资金逆势低位承接。</li>
-                <li><strong>IOPV 与实时溢价率</strong>：IOPV 是盘中参考“实际值”，<strong>红色 + 号（溢价）</strong>表示买价贵了（跨境 ETF 尤其要当心高溢价），<strong>绿色 - 号（折价）</strong>表示卖价便宜了。</li>
+                <li id="fn-1"><strong>① 溢价率 / IOPV</strong>：IOPV 是盘中参考“实际值”，<strong>红色 + 号（溢价）</strong>表示买价贵于参考值（跨境 ETF 尤其要当心高溢价），<strong>绿色 - 号（折价）</strong>表示卖价便宜了。</li>
+                <li id="fn-2"><strong>② 盘后份额变动 & 未日更自检</strong>：来自上交所 / 深交所官方披露的基金总份额变化，乘以参考价估算出净申赎金额。若某交易所 ≥5 只共同标的中超过 <strong>70%</strong> 份额连续两日完全相同，系统会标记为<strong>「未日更」</strong>并从合计中剔除，避免把数据源滞后误看成 +0。</li>
+                <li><strong>攻防（规模加权 vs 等权）</strong>：对比进攻阵营（创业板、科创50、半导体、证券、中证1000）与防守阵营（红利、低波、银行、黄金）的涨跌幅差值。<strong>规模加权</strong>按「最新总份额 × 参考价」估算体量加权（减少小盘拉偏），<strong>等权</strong>每只权重相同。</li>
+                <li><strong>警惕假热闹 / 越跌越买</strong>：仅在官方份额日期与当前行情日期完全一致（且未触发未日更自检）时自动标注，防止错配日期误判。</li>
                 <li><strong>放量预警门槛</strong>：成交额 ≥ <strong>1亿元</strong> 且溢价 ≥ <strong>+0.50%</strong> / 折价 ≤ <strong>-0.50%</strong>（无 IOPV 时按涨跌 <strong>±1.50%</strong>）。</li>
             </ul>
             <div class="note">
-                提示：所有盘中指标反映场内买卖情绪，真实份额变动以交易所盘后/次日开盘前披露为准。本页面仅作个人行情观察参考，不构成任何投资建议。
+                提示：所有盘中指标反映场内买卖情绪，真实份额变动以交易所盘后 / 次日开盘前披露为准。本页面仅作个人行情观察参考，不构成任何投资建议。
             </div>
         </details>
     </div>
+    <script id="camp-data" type="application/json">{"enabled": true, "defaultMode": "weighted", "canWeighted": true, "attack": {"count": 5, "turnover": 25112067300.0, "eqAvg": -2.825, "eqCov": 5, "wtAvg": -2.8222, "wtCov": 4, "wtMissing": "缺 159915", "netFlow": 3450073000.0, "flowCov": 4, "flowMissing": "缺 159915", "leaderName": "证券ETF国泰", "leaderPct": -0.415}, "defense": {"count": 4, "turnover": 5153524694.0, "eqAvg": 0.4037, "eqCov": 4, "wtAvg": -0.4845, "wtCov": 4, "wtMissing": "", "netFlow": 38550400.0, "flowCov": 4, "flowMissing": "", "leaderName": "银行ETF华宝", "leaderPct": 1.467}, "core": {"count": 3, "turnover": 30793822635.0, "eqAvg": -1.091, "eqCov": 3, "wtAvg": -0.9637, "wtCov": 3, "wtMissing": "", "netFlow": 6769955000.0, "flowCov": 3, "flowMissing": "", "leaderName": "沪深300ETF华泰柏瑞", "leaderPct": -0.812}, "cross": {"count": 3, "turnover": 4098903561.0, "eqAvg": -1.3527, "eqCov": 3, "wtAvg": -1.5491, "wtCov": 3, "wtMissing": "", "netFlow": -92959000.0, "flowCov": 3, "flowMissing": "", "leaderName": "纳指ETF国泰", "leaderPct": -0.271}}</script>
     <script>
+        var CAMP_DATA = JSON.parse(document.getElementById('camp-data').textContent || '{}');
+        var currentSortKey = 'default';
+        var currentSortDir = 'asc';
+
+        function fmtPct(v) {
+            if (v === null || v === undefined || isNaN(v)) return '--';
+            return (v > 0 ? '+' : '') + v.toFixed(2) + '%';
+        }
+        function pctColor(v) {
+            if (v === null || v === undefined || isNaN(v)) return '#64748b';
+            return v > 0 ? '#d93025' : (v < 0 ? '#188038' : '#334155');
+        }
+        function pctStrong(v) {
+            if (v === null || v === undefined || isNaN(v)) return '<span style="color:#94a3b8;">--</span>';
+            return '<strong style="color:' + pctColor(v) + ';">' + fmtPct(v) + '</strong>';
+        }
+        function fmtYiSigned(v) {
+            if (v === null || v === undefined || isNaN(v)) return '待更新';
+            var abs = Math.abs(v);
+            var sign = v > 0 ? '+' : (v < 0 ? '-' : '+');
+            if (abs >= 1e8) return sign + (abs / 1e8).toFixed(2) + '亿';
+            if (abs >= 1e4) return sign + (abs / 1e4).toFixed(0) + '万';
+            return sign + abs.toFixed(0) + '元';
+        }
+        function escapeHtml(s) {
+            return String(s || '').replace(/[&<>"']/g, function(ch) {
+                return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch];
+            });
+        }
+
+        function setWeightMode(mode) {
+            if (!CAMP_DATA || !CAMP_DATA.enabled) return;
+            if (mode === 'weighted' && !CAMP_DATA.canWeighted) mode = 'equal';
+
+            document.querySelectorAll('.mode-btn').forEach(function(b) {
+                b.classList.toggle('active', b.getAttribute('data-mode') === mode);
+            });
+
+            var atk = CAMP_DATA.attack;
+            var dfn = CAMP_DATA.defense;
+            var core = CAMP_DATA.core;
+            var cross = CAMP_DATA.cross;
+            var atkVal = (mode === 'weighted') ? atk.wtAvg : atk.eqAvg;
+            var dfnVal = (mode === 'weighted') ? dfn.wtAvg : dfn.eqAvg;
+            var modeLabel = (mode === 'weighted') ? '规模加权' : '等权';
+            var altLabel = (mode === 'weighted') ? '等权' : '规模加权';
+
+            var verdictEl = document.getElementById('camp-verdict');
+            var subEl = document.getElementById('camp-sub');
+            var barAtk = document.getElementById('bar-atk');
+            var barDfn = document.getElementById('bar-dfn');
+            var lblAtk = document.getElementById('bal-atk-label');
+            var lblDfn = document.getElementById('bal-dfn-label');
+
+            if (atkVal !== null && dfnVal !== null) {
+                var diff = atkVal - dfnVal;
+                var atkWidth = Math.max(15, Math.min(85, 50 + (diff / 2.5) * 35));
+                var dfnWidth = 100 - atkWidth;
+                barAtk.style.width = atkWidth.toFixed(1) + '%';
+                barDfn.style.width = dfnWidth.toFixed(1) + '%';
+                lblAtk.textContent = '🔥 进攻' + modeLabel + ' ' + fmtPct(atkVal);
+                lblDfn.textContent = '防守' + modeLabel + ' ' + fmtPct(dfnVal) + ' 🛡️';
+
+                var vText, vColor, vBg, vHint;
+                if (diff >= 0.50) {
+                    vText = '🔥 偏进攻（成长/弹性领跑）'; vColor = '#dc2626'; vBg = '#fef2f2';
+                    vHint = '今天资金更愿意博高弹性方向，风险偏好偏高。';
+                } else if (diff <= -0.50) {
+                    vText = '🛡️ 偏防守（红利/避险抗跌）'; vColor = '#2563eb'; vBg = '#eff6ff';
+                    vHint = '今天资金偏好稳健与避险，注意追高弹性板块的风险。';
+                } else {
+                    vText = '⚖️ 攻守均衡（震荡分化）'; vColor = '#475569'; vBg = '#f1f5f9';
+                    vHint = '进攻与防守拉开差距不大，市场处于存量轮动或观望。';
+                }
+                verdictEl.textContent = vText;
+                verdictEl.style.color = vColor;
+                verdictEl.style.background = vBg;
+                subEl.innerHTML = vHint + '（<strong>' + modeLabel + '</strong>均涨差值：<strong>' + fmtPct(diff) + '</strong>）';
+            } else {
+                barAtk.style.width = '50%';
+                barDfn.style.width = '50%';
+                verdictEl.textContent = '⚖️ 样本不足';
+                subEl.textContent = '当前口径下缺少有效涨跌样本。';
+            }
+
+            function renderBox(elId, title, s) {
+                var mainVal = (mode === 'weighted') ? s.wtAvg : s.eqAvg;
+                var altVal = (mode === 'weighted') ? s.eqAvg : s.wtAvg;
+                var covTxt = (mode === 'weighted')
+                    ? ('份额加权覆盖 ' + s.wtCov + '/' + s.count + ' 只' + (s.wtMissing ? '，' + escapeHtml(s.wtMissing) : ''))
+                    : ('涨跌覆盖 ' + s.eqCov + '/' + s.count + ' 只');
+                var flowHtml = '';
+                if (s.netFlow !== null) {
+                    var fc = s.netFlow > 0 ? '#d93025' : (s.netFlow < 0 ? '#188038' : '#475569');
+                    flowHtml = '最新份额估算：<strong style="color:' + fc + ';">' + fmtYiSigned(s.netFlow) + '</strong>' +
+                        ' <small class="cb-warn">(' + s.flowCov + '/' + s.count + ' 只' + (s.flowMissing ? '，' + escapeHtml(s.flowMissing) : '') + ')</small>';
+                } else {
+                    flowHtml = '最新份额估算：<strong>待更新</strong> <small class="cb-warn">(0/' + s.count + ' 只' + (s.flowMissing ? '，' + escapeHtml(s.flowMissing) : '') + ')</small>';
+                }
+                var leaderHtml = s.leaderName ? ('领跑：' + escapeHtml(s.leaderName) + ' (' + fmtPct(s.leaderPct) + ')') : '';
+                var altHtml = (altVal !== null) ? (' · ' + altLabel + ' ' + fmtPct(altVal)) : '';
+                document.getElementById(elId).innerHTML =
+                    '<div class="cb-head">' + title + ' <small>(' + s.count + '只)</small></div>' +
+                    '<div class="cb-main">' + modeLabel + ' ' + pctStrong(mainVal) + '<small style="color:#64748b;">' + altHtml + '</small> · 成交 <strong>' + (s.turnover / 1e8).toFixed(1) + '亿</strong></div>' +
+                    '<div class="cb-meta">' + flowHtml + '</div>' +
+                    '<div class="cb-meta">' + covTxt + (leaderHtml ? ' · ' + leaderHtml : '') + '</div>';
+            }
+
+            renderBox('box-attack', '🔥 进攻阵营', atk);
+            renderBox('box-defense', '🛡️ 防守阵营', dfn);
+
+            var pills = [];
+            [['⚖️ 核心宽基', core], ['🌏 跨境观察', cross]].forEach(function(pair) {
+                var lb = pair[0], st = pair[1];
+                if (!st || st.count === 0) return;
+                var mv = (mode === 'weighted' && st.wtAvg !== null) ? st.wtAvg : st.eqAvg;
+                var fl = st.netFlow !== null
+                    ? (' | 份额 ' + fmtYiSigned(st.netFlow) + ' (' + st.flowCov + '/' + st.count + '只)')
+                    : (' | 份额待更新 (0/' + st.count + '只)');
+                pills.push('<div class="mini-pill">' + lb + '（' + st.count + '只）：' + modeLabel + ' ' + pctStrong(mv) + ' · 成交 ' + (st.turnover / 1e8).toFixed(1) + '亿' + fl + '</div>');
+            });
+            document.getElementById('mini-strip').innerHTML = pills.join('');
+        }
+
+        function updateFooterTotals() {
+            var table = document.getElementById('etf-table');
+            var hasIopv = table.getAttribute('data-has-iopv') === '1';
+            var rows = Array.from(document.querySelectorAll('#etf-tbody tr')).filter(function(tr) {
+                return tr.style.display !== 'none';
+            });
+            var tfoot = document.getElementById('etf-tfoot');
+            if (rows.length === 0) {
+                tfoot.innerHTML = '<tr><td colspan="5">当前筛选条件下无数据</td></tr>';
+                return;
+            }
+
+            var pctSum = 0, pctCnt = 0;
+            var wtNum = 0, wtDen = 0, wtCnt = 0;
+            var ampSum = 0, ampCnt = 0;
+            var turnSum = 0;
+            var flowSum = 0, flowCnt = 0, staleCnt = 0;
+
+            rows.forEach(function(tr) {
+                var d = tr.dataset;
+                var pct = d.pct !== '' ? parseFloat(d.pct) : NaN;
+                var aum = d.aum !== '' ? parseFloat(d.aum) : NaN;
+                var amp = d.amp !== '' ? parseFloat(d.amp) : NaN;
+                var turn = d.turnover !== '' ? parseFloat(d.turnover) : 0;
+                if (!isNaN(pct)) { pctSum += pct; pctCnt++; }
+                if (!isNaN(pct) && !isNaN(aum) && aum > 0) { wtNum += pct * aum; wtDen += aum; wtCnt++; }
+                if (!isNaN(amp)) { ampSum += amp; ampCnt++; }
+                if (!isNaN(turn)) { turnSum += turn; }
+                if (d.flowValid === '1' && d.flow !== '') {
+                    var fv = parseFloat(d.flow);
+                    if (!isNaN(fv)) { flowSum += fv; flowCnt++; }
+                }
+                if (d.flowStale === '1') staleCnt++;
+            });
+
+            var eqAvg = pctCnt > 0 ? (pctSum / pctCnt) : null;
+            var wtAvg = wtDen > 0 ? (wtNum / wtDen) : null;
+            var pctCell = '等权 ' + pctStrong(eqAvg) +
+                (wtAvg !== null ? '<br><small style="font-weight:normal;color:#64748b;">加权 ' + fmtPct(wtAvg) + ' (' + wtCnt + '/' + rows.length + ')</small>' : '');
+
+            var flowCell;
+            if (flowCnt > 0) {
+                var fc = flowSum > 0 ? '#d93025' : (flowSum < 0 ? '#188038' : '#475569');
+                var extra = staleCnt > 0 ? (' · ' + staleCnt + '只未日更') : '';
+                flowCell = '<span style="color:' + fc + ';">约 ' + fmtYiSigned(flowSum) + '</span>' +
+                    '<br><small style="font-weight:normal;color:#64748b;">' + flowCnt + '/' + rows.length + ' 只' + extra + '</small>';
+            } else {
+                flowCell = '<span style="color:#94a3b8;">' + (staleCnt > 0 ? '未日更' : '待更新') + '</span>' +
+                    '<br><small style="font-weight:normal;color:#64748b;">0/' + rows.length + ' 只</small>';
+            }
+
+            if (hasIopv) {
+                tfoot.innerHTML =
+                    '<tr>' +
+                    '<td>合计 / 汇总（' + rows.length + ' 只）<br><small style="font-weight:normal;color:#64748b;">随上方阵营筛选实时重算</small></td>' +
+                    '<td style="color:#94a3b8;">--<br><small style="font-weight:normal;">不汇总</small></td>' +
+                    '<td style="white-space:nowrap;">' + pctCell + '</td>' +
+                    '<td style="white-space:nowrap;">' + (turnSum / 1e8).toFixed(2) + '亿</td>' +
+                    '<td style="white-space:nowrap;">' + flowCell + '</td>' +
+                    '</tr>';
+            } else {
+                var ampText = ampCnt > 0 ? (ampSum / ampCnt).toFixed(2) + '%' : '--';
+                tfoot.innerHTML =
+                    '<tr>' +
+                    '<td>合计 / 汇总（' + rows.length + ' 只）<br><small style="font-weight:normal;color:#64748b;">随上方阵营筛选实时重算</small></td>' +
+                    '<td style="white-space:nowrap;">' + pctCell + '</td>' +
+                    '<td style="white-space:nowrap;">均 ' + ampText + '</td>' +
+                    '<td style="white-space:nowrap;">' + (turnSum / 1e8).toFixed(2) + '亿</td>' +
+                    '<td style="white-space:nowrap;">' + flowCell + '</td>' +
+                    '</tr>';
+            }
+        }
+
         function filterCamp(camp, btn) {
             document.querySelectorAll('.filter-btn').forEach(function(b) { b.classList.remove('active'); });
             btn.classList.add('active');
-            document.querySelectorAll('tbody tr').forEach(function(tr) {
+            document.querySelectorAll('#etf-tbody tr').forEach(function(tr) {
                 tr.style.display = (camp === 'all' || tr.getAttribute('data-camp') === camp) ? '' : 'none';
             });
+            updateFooterTotals();
         }
+
+        function sortTable(key, btn) {
+            if (key === currentSortKey && key !== 'default') {
+                currentSortDir = (currentSortDir === 'desc') ? 'asc' : 'desc';
+            } else {
+                currentSortKey = key;
+                currentSortDir = (key === 'default') ? 'asc' : 'desc';
+            }
+
+            var tbody = document.getElementById('etf-tbody');
+            var rows = Array.from(tbody.querySelectorAll('tr'));
+            rows.sort(function(a, b) {
+                if (key === 'default') {
+                    return parseInt(a.dataset.default || '0', 10) - parseInt(b.dataset.default || '0', 10);
+                }
+                var rawA = a.dataset[key];
+                var rawB = b.dataset[key];
+                var numA = (rawA !== '' && rawA !== undefined) ? parseFloat(rawA) : NaN;
+                var numB = (rawB !== '' && rawB !== undefined) ? parseFloat(rawB) : NaN;
+                var missA = isNaN(numA);
+                var missB = isNaN(numB);
+                if (missA && missB) return parseInt(a.dataset.default || '0', 10) - parseInt(b.dataset.default || '0', 10);
+                if (missA) return 1;
+                if (missB) return -1;
+                return currentSortDir === 'desc' ? (numB - numA) : (numA - numB);
+            });
+            rows.forEach(function(tr) { tbody.appendChild(tr); });
+
+            document.querySelectorAll('.sort-btn').forEach(function(b) {
+                var base = b.getAttribute('data-label');
+                var isAct = b === btn;
+                b.classList.toggle('active', isAct);
+                if (isAct && key !== 'default') {
+                    b.textContent = base + (currentSortDir === 'desc' ? ' ↓' : ' ↑');
+                } else {
+                    b.textContent = base;
+                }
+            });
+        }
+
+        if (CAMP_DATA && CAMP_DATA.enabled) {
+            setWeightMode(CAMP_DATA.defaultMode || 'equal');
+        }
+        updateFooterTotals();
     </script>
 </body>
 </html>
