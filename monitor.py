@@ -706,6 +706,9 @@ def fetch_tencent_iopv(codes: list) -> tuple[dict, str]:
                 code = left.strip()[-6:]
                 body = right.strip().strip(";").strip('"')
                 parts = body.split("~")
+                if code == "159915":
+                    non_empty = [f"[{i}]{v}" for i, v in enumerate(parts) if v.strip()]
+                    print("[TX-DEBUG] 159915 字段: " + " | ".join(non_empty))
                 if len(parts) > 30:
                     ts_clean = re.sub(r"[-:\s]", "", parts[30])
                     m = re.match(r"^(20\d{2})(\d{2})(\d{2})\d{6}$", ts_clean)
