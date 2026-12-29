@@ -94,7 +94,7 @@
 <body>
     <div class="container">
         <h2>📊 场内 ETF 实时流向与攻防看板</h2>
-        <div class="meta">最后更新：2026-12-29 15:37 | 行情日期：2026-12-29 | 行情源：新浪财经 + 腾讯IOPV | 份额最新：沪12-28</div>
+        <div class="meta">最后更新：2026-12-29 16:31 | 行情日期：2026-12-29 | 行情源：新浪财经 + 腾讯IOPV | 份额最新：沪12-28</div>
         <div class="mismatch-bar">📅 <strong>口径提示</strong>：• 当前行情日期为 <strong>2026-12-29</strong>，份额最新仅至 <strong>上交所 2026-12-28 / 深交所暂缺</strong>。请分开解读「当日盘面情绪」与「上一披露日份额」，暂不混算“假热闹 / 越跌越买”。<br>• 深交所份额本次未拉取成功，请查看 Actions 中 [SZSE] 日志</div>
         
     <div class="camp-card" id="camp-card">
@@ -138,7 +138,7 @@
             </div>
         </div>
     </div>
-        <div class="summary"><p>关注池共 <strong>16</strong> 只：红盘 <strong>13</strong> 只、绿盘 <strong>2</strong> 只（平盘 1 只），整体偏暖。</p><p>领涨 <strong>半导体ETF国联安</strong>（+0.97%）；领跌 <strong>中概互联网ETF易方达</strong>（-0.23%）；最活跃 <strong>创业板ETF易方达</strong>（69.21亿）。</p><p>⚠️ <strong>当前重点异动</strong>：纳指ETF国泰（溢价 +19.42%）、中概互联网ETF易方达（溢价 -0.60%）（共 2 只）。</p></div>
+        <div class="summary"><p>关注池共 <strong>16</strong> 只：红盘 <strong>13</strong> 只、绿盘 <strong>2</strong> 只（平盘 1 只），整体偏暖。</p><p>领涨 <strong>半导体ETF国联安</strong>（+0.97%）；领跌 <strong>中概互联网ETF易方达</strong>（-0.23%）；最活跃 <strong>创业板ETF易方达</strong>（69.21亿）。</p><p>⚠️ <strong>当前重点异动</strong>：纳指ETF国泰（溢价 +19.42%）、恒生科技ETF华夏（溢价 +0.53%）、中概互联网ETF易方达（溢价 -0.60%）（共 3 只）。</p></div>
         <div class="controls-wrap">
             <div class="filter-bar"><span class="ctrl-label">筛选：</span><button type="button" class="filter-btn active" onclick="filterCamp('all', this)">全部 (16)</button><button type="button" class="filter-btn" onclick="filterCamp('attack', this)">进攻 (5)</button><button type="button" class="filter-btn" onclick="filterCamp('defense', this)">防守 (4)</button><button type="button" class="filter-btn" onclick="filterCamp('core', this)">宽基 (3)</button><button type="button" class="filter-btn" onclick="filterCamp('cross', this)">跨境 (3)</button><button type="button" class="filter-btn" onclick="filterCamp('other', this)">其他 (1)</button></div>
             <div class="sort-bar"><span class="ctrl-label">排序：</span><button type="button" class="sort-btn active" data-label="默认" onclick="sortTable('default', this)">默认</button><button type="button" class="sort-btn" data-label="溢价率" onclick="sortTable('prem', this)">溢价率</button><button type="button" class="sort-btn" data-label="涨跌幅" onclick="sortTable('pct', this)">涨跌幅</button><button type="button" class="sort-btn" data-label="成交额" onclick="sortTable('turnover', this)">成交额</button><button type="button" class="sort-btn" data-label="估算净申赎" onclick="sortTable('flow', this)">估算净申赎</button></div>
@@ -154,19 +154,19 @@
                 <td style="white-space:nowrap;">2.44亿</td>
                 <td style="color:#64748b;font-weight:600;white-space:nowrap;">约 +0元<br><small style="font-weight:normal;color:#64748b;">+0份 · 12-28</small></td>
             </tr>
-            <tr data-camp="attack" data-default="1" data-prem="0.235034" data-pct="0.975000" data-turnover="720062082.00" data-flow="17400000.00" data-aum="15690455220.00" data-amp="2.924791" data-flow-valid="1" data-flow-stale="0">
+            <tr data-camp="cross" data-default="1" data-prem="0.526677" data-pct="0.458000" data-turnover="1602375075.00" data-flow="21950000.00" data-aum="39388730420.50" data-amp="1.372998" data-flow-valid="1" data-flow-stale="0">
+                <td><strong>恒生科技ETF华夏</strong><span class="camp-chip" style="color:#7c3aed;background:#f5f3ff;">跨境</span><br><span class="code">513180</span> <span class="tag hot">放量溢价</span><div class="hint">买盘较急，成交价高于估值，关注是否持续</div></td>
+                <td style="color:#d93025;font-weight:bold;white-space:nowrap;">+0.53%<br><small style="color:#94a3b8;font-weight:normal;">估 0.437</small></td>
+                <td style="color:#d93025;white-space:nowrap;">0.439<br><small>+0.46%</small></td>
+                <td style="white-space:nowrap;">16.02亿</td>
+                <td style="color:#d93025;font-weight:600;white-space:nowrap;">约 +2195万<br><small style="font-weight:normal;color:#64748b;">+5000万份 · 12-28</small></td>
+            </tr>
+            <tr data-camp="attack" data-default="2" data-prem="0.235034" data-pct="0.975000" data-turnover="720062082.00" data-flow="17400000.00" data-aum="15690455220.00" data-amp="2.924791" data-flow-valid="1" data-flow-stale="0">
                 <td><strong>半导体ETF国联安</strong><span class="camp-chip" style="color:#dc2626;background:#fef2f2;">进攻</span><br><span class="code">512480</span> <div class="hint">略贵于估值，情绪偏暖</div></td>
                 <td style="color:#333;font-weight:bold;white-space:nowrap;">+0.24%<br><small style="color:#94a3b8;font-weight:normal;">估 0.723</small></td>
                 <td style="color:#d93025;white-space:nowrap;">0.725<br><small>+0.97%</small></td>
                 <td style="white-space:nowrap;">7.20亿</td>
                 <td style="color:#d93025;font-weight:600;white-space:nowrap;">约 +1740万<br><small style="font-weight:normal;color:#64748b;">+2400万份 · 12-28</small></td>
-            </tr>
-            <tr data-camp="cross" data-default="2" data-prem="0.159708" data-pct="0.458000" data-turnover="1602375075.00" data-flow="21950000.00" data-aum="39388730420.50" data-amp="1.372998" data-flow-valid="1" data-flow-stale="0">
-                <td><strong>恒生科技ETF华夏</strong><span class="camp-chip" style="color:#7c3aed;background:#f5f3ff;">跨境</span><br><span class="code">513180</span> <div class="hint">价格贴近估值，运行平稳</div></td>
-                <td style="color:#333;font-weight:bold;white-space:nowrap;">+0.16%<br><small style="color:#94a3b8;font-weight:normal;">估 0.438</small></td>
-                <td style="color:#d93025;white-space:nowrap;">0.439<br><small>+0.46%</small></td>
-                <td style="white-space:nowrap;">16.02亿</td>
-                <td style="color:#d93025;font-weight:600;white-space:nowrap;">约 +2195万<br><small style="font-weight:normal;color:#64748b;">+5000万份 · 12-28</small></td>
             </tr>
             <tr data-camp="core" data-default="3" data-prem="0.102306" data-pct="0.079000" data-turnover="1502764636.00" data-flow="150096000.00" data-aum="91244176296.00" data-amp="1.699449" data-flow-valid="1" data-flow-stale="0">
                 <td><strong>中证500ETF南方</strong><span class="camp-chip" style="color:#475569;background:#f8fafc;">宽基</span><br><span class="code">510500</span> <div class="hint">价格贴近估值，运行平稳</div></td>
